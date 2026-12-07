@@ -89,6 +89,37 @@ void main() {
       expect((await waiting)['ok'], isTrue);
     });
 
+    test('a quiet open link asks for status so the device keeps setup mode open', () async {
+      final device = RecordedDevice(answers);
+      final client = SetupClient(device, keepAlive: const Duration(milliseconds: 30));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(device.sent.map((m) => m['op']), everyElement('status'));
+      expect(device.sent, isNotEmpty);
+      await client.close();
+      final sent = device.sent.length;
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(device.sent.length, sent);
+    });
+
+    test('a link in use sends no extra status', () async {
+      final device = RecordedDevice(answers);
+      final client = SetupClient(device, keepAlive: const Duration(milliseconds: 60));
+      for (var i = 0; i < 6; i++) {
+        await client.hello();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await client.close();
+      expect(device.sent.map((m) => m['op']), everyElement('hello'));
+    });
+
+    test('no keep alive when it is turned off', () async {
+      final device = RecordedDevice(answers);
+      final client = SetupClient(device, keepAlive: null);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(device.sent, isEmpty);
+      await client.close();
+    });
+
     test('a timeout while sending reports a silent device', () async {
       final client = SetupClient(_SlowLink(), timeout: const Duration(milliseconds: 20));
       await expectLater(client.hello(), throwsA(isA<SetupException>().having((e) => e.failure, 'f', SetupFailure.silent)));

@@ -124,15 +124,26 @@ class SetupStatus {
 }
 
 class SetupClient {
-  SetupClient(this.link, {this.timeout = const Duration(seconds: 10)}) {
+  SetupClient(this.link,
+      {this.timeout = const Duration(seconds: 10), this.keepAlive = const Duration(seconds: 20)}) {
     _subscription = link.lines.listen(_onLine);
+    final every = keepAlive;
+    if (every != null) _keepAlive = Timer.periodic(every, (_) => _stayHeard(every));
   }
 
   final SetupLink link;
   final Duration timeout;
+  final Duration? keepAlive;
   late final StreamSubscription<String> _subscription;
+  Timer? _keepAlive;
+  final _sinceSent = Stopwatch()..start();
   final _waiting = <Completer<Map<String, Object?>?>>[];
   static final Map<String, Object?> _silence = {};
+
+  void _stayHeard(Duration every) {
+    if (_waiting.isNotEmpty || _sinceSent.elapsed < every) return;
+    unawaited(request('status').then((_) {}, onError: (Object _) {}));
+  }
 
   void _onLine(String line) {
     Map<String, Object?>? reply;
@@ -149,6 +160,7 @@ class SetupClient {
   Future<Map<String, Object?>> request(String op, [Map<String, Object?> fields = const {}]) async {
     final completer = Completer<Map<String, Object?>?>();
     _waiting.add(completer);
+    _sinceSent.reset();
     try {
       await link.send(jsonEncode({'op': op, ...fields})).timeout(timeout);
     } on TimeoutException {
@@ -198,6 +210,7 @@ class SetupClient {
   Future<void> cancel() => ask('cancel', const {}, (_) {});
 
   Future<void> close() async {
+    _keepAlive?.cancel();
     for (final waiting in _waiting) {
       if (!waiting.isCompleted) waiting.complete(null);
     }
