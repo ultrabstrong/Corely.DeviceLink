@@ -222,6 +222,21 @@ class SetupProtocol:
 			self.on_change(what)
 
 
+class _ConnectionWatch:
+	def __init__(self, action, ended):
+		self.action = action
+		self.ended = ended
+
+	def on(self):
+		if self.action:
+			self.action.on()
+
+	def off(self):
+		if self.action:
+			self.action.off()
+		self.ended()
+
+
 class SetupMode:
 	def __init__(self, name, protocol, advertising_action=None, connected_action=None, peripheral=None):
 		self.name = name
@@ -231,6 +246,7 @@ class SetupMode:
 		self.peripheral = peripheral
 		self._finished = None
 		self._heard = 0
+		self._locked_run = False
 
 	async def run(self, idle_ms=SETUP_IDLE_MS, max_ms=SETUP_MAX_MS, connected_idle_ms=SETUP_CONNECTED_IDLE_MS,
 			locked=False):
@@ -245,12 +261,13 @@ class SetupMode:
 			self._finished.set()
 
 		self.protocol.on_done = done
+		self._locked_run = locked
 		if self.peripheral is None:
 			from corely.ble_peripheral import BleUartPeripheral
 			self.peripheral = BleUartPeripheral(
 				self.name, on_line=self.line, rx_size=200,
 				advertising_action=self.advertising_action,
-				connected_action=self.connected_action)
+				connected_action=_ConnectionWatch(self.connected_action, self.connection_ended))
 		task = asyncio.create_task(self.peripheral.run())
 		started = self._heard = time.ticks_ms()
 		finished = False
@@ -280,6 +297,12 @@ class SetupMode:
 				if action:
 					action.off()
 		return finished
+
+	def connection_ended(self):
+		if self._locked_run:
+			self.protocol.locked = True
+			self.protocol.challenge = None
+			self.protocol.discard()
 
 	def line(self, line):
 		self._heard = time.ticks_ms()

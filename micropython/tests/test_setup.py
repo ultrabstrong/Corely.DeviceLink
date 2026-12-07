@@ -287,7 +287,11 @@ class FakePeripheral:
 
 class FakeAction:
 	def __init__(self):
+		self.ons = 0
 		self.offs = 0
+
+	def on(self):
+		self.ons += 1
 
 	def off(self):
 		self.offs += 1
@@ -332,6 +336,51 @@ class SetupModeTests(unittest.TestCase):
 		self.assertEqual(seen, [True])
 		self.assertEqual(json.loads(peripheral.sent[0])['error'], 'needs a nearby pass')
 		self.assertFalse(protocol.locked)
+
+	def test_connection_ended_locks_a_locked_run_again_and_drops_what_it_held(self):
+		protocol = SetupProtocol({'mac': 'm'}, [])
+		mode = SetupMode('Device 00a7', protocol, peripheral=FakePeripheral())
+
+		async def go():
+			task = asyncio.ensure_future(mode.run(idle_ms=5000, locked=True))
+			await asyncio.sleep(0.05)
+			protocol.locked = False
+			protocol.challenge = 'spent'
+			protocol.staged['wifi'] = {'ssid': 'x', 'password': ''}
+			mode.connection_ended()
+			after = (protocol.locked, protocol.challenge, dict(protocol.staged))
+			mode.line('{"op": "done"}')
+			await task
+			return after
+
+		self.assertEqual(asyncio.run(go()), (True, None, {}))
+
+	def test_connection_ended_leaves_a_button_run_alone(self):
+		protocol = SetupProtocol({'mac': 'm'}, [])
+		mode = SetupMode('Device 00a7', protocol, peripheral=FakePeripheral())
+
+		async def go():
+			task = asyncio.ensure_future(mode.run(idle_ms=5000))
+			await asyncio.sleep(0.05)
+			protocol.staged['wifi'] = {'ssid': 'x', 'password': ''}
+			mode.connection_ended()
+			after = (protocol.locked, dict(protocol.staged))
+			mode.line('{"op": "done"}')
+			await task
+			return after
+
+		self.assertEqual(asyncio.run(go()), (False, {'wifi': {'ssid': 'x', 'password': ''}}))
+
+	def test_the_connection_watch_passes_the_light_through_and_reports_each_drop(self):
+		from devicelink.setup import _ConnectionWatch
+		light = FakeAction()
+		ended = []
+		watch = _ConnectionWatch(light, lambda: ended.append(1))
+		watch.on()
+		watch.off()
+		self.assertEqual((light.ons, light.offs, len(ended)), (1, 1, 1))
+		_ConnectionWatch(None, lambda: ended.append(1)).off()
+		self.assertEqual(len(ended), 2)
 
 	def test_run_times_out_when_nobody_connects(self):
 		mode = SetupMode('Device 00a7', SetupProtocol({}, []), peripheral=FakePeripheral())
