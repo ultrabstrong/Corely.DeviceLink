@@ -25,8 +25,27 @@ A product adds its own messages beside these (live readings, its settings docume
 
 ## Setup mode
 
-Setup mode ends at `done` or `cancel`, after a minute with no message and no phone connected, after 3 minutes with no message while a phone stays connected (long enough to switch apps for a password, short enough that a connection the device never saw close cannot hold it open for long), and an app with its link open says something, `status` will do, every 20 seconds while it runs (`setup_timing_s` in the conformance cases), or after 10 minutes in all. Nothing is committed until it works: `wifi` and `device_url` are saved only once the device has reported with them.
+Setup mode ends at:
+
+- `done` or `cancel`;
+- a minute with no message and no phone connected;
+- 3 minutes with no message while a phone stays connected: long enough to switch apps for a password, short enough that a connection the device never saw close cannot hold it open for long;
+- 10 minutes in all.
+
+An app with its link open says something, `status` will do, every 20 seconds while it runs. The numbers are `setup_timing_s` in the conformance cases. Nothing is committed until it works: `wifi` and `device_url` are saved only once the device has reported with them.
+
+## Nearby passes
+
+A paired device can also listen without its button being held, **locked**: it answers `hello`, `nearby`, `done` and `cancel`, and every other message with the error `needs a nearby pass`. A locked `hello` adds `challenge`, 16 random bytes as 32 lowercase hex digits, new at every `hello`.
+
+The app takes the challenge to the product's API, which checks that the signed in account owns the device and answers with a pass: `mac`, `challenge`, `expires` (Unix seconds, at most 600 seconds ahead) and `signature`, Ed25519 over the SHA-256 of the UTF-8 message `nearby\n{mac, lowercase}\n{challenge}\n{expires}`, Base64-encoded, as device requests are signed. The app sends it as `{"op": "nearby", "pass": {...}}`.
+
+The device checks, in this order, that it knows its owner's key and the time, that the pass names its own MAC, that it carries the challenge this device gave last, that it has not expired, that it lasts no longer than 600 seconds, and that the owner's key signed it, and answers each failure with its own error (`nearby_pass` in the conformance cases). A pass that checks out unlocks this connection for every message, and its challenge is spent.
+
+The owner's key is the product's choice: the device learns its public half from the API, over verified HTTPS, in the `{prefix}-Nearby-Key` answer header (`nearby_key_header`). `NearbyPass.Sign` in .NET makes a pass, `check_nearby_pass` in MicroPython checks one, and `SetupClient.nearby` in Dart sends one.
 
 ## Security
 
-Setup mode is the trust boundary. It starts only from a button held on the device, lasts a few minutes, and accepts the first phone that connects; nothing on the link proves who that phone is, and on a device without Bluetooth pairing the messages travel unencrypted (the device key does not: only its public half is sent). Two things narrow what a stranger in range could do: the WiFi and API address are held until a report has gone through with them, and a device takes no API address outside the hosts its product lists, so the list is never optional. A pass signed by the owner's account and encrypted Bluetooth are the next steps; until then, setup mode itself is what is trusted.
+Setup mode from the button is a trust boundary of its own. It starts only from a button held on the device, lasts a few minutes, and accepts the first phone that connects; nothing on the link proves who that phone is, and on a device without Bluetooth pairing the messages travel unencrypted (the device key does not: only its public half is sent). Two things narrow what a stranger in range could do: the WiFi and API address are held until a report has gone through with them, and a device takes no API address outside the hosts its product lists, so the list is never optional.
+
+A locked device trusts only a pass. The challenge ties a pass to one connection, so a pass read off an unencrypted link is useless on any other, and only the API, for the owner's signed in account, makes one. Encrypted Bluetooth is the next step.

@@ -150,6 +150,44 @@ void main() {
       await client.close();
     });
 
+    test('nearby sends the pass as recorded and hello carries the challenge of a locked device', () async {
+      final recordedPass = recorded['nearby_pass'] as Map<String, Object?>;
+      final device = RecordedDevice({
+        ...answers,
+        'hello': {...answers['hello']!, 'challenge': recordedPass['challenge']},
+        'nearby': {'op': 'nearby', 'ok': true},
+      });
+      final client = SetupClient(device, keepAlive: null);
+      final hello = await client.hello();
+      expect(hello.needsNearbyPass, isTrue);
+      expect(hello.challenge, recordedPass['challenge']);
+      final pass = NearbyPass.fromJson({
+        'mac': recordedPass['mac'],
+        'challenge': recordedPass['challenge'],
+        'expires': recordedPass['expires'],
+        'signature': recordedPass['signature'],
+      });
+      await client.nearby(pass);
+      expect(device.sent.last, {'op': 'nearby', 'pass': pass.toJson()});
+      await client.close();
+    });
+
+    test('a device in button mode asks for no pass', () async {
+      final client = SetupClient(RecordedDevice(answers), keepAlive: null);
+      expect((await client.hello()).needsNearbyPass, isFalse);
+      await client.close();
+    });
+
+    test('a refused pass says why', () async {
+      final refused = (recorded['nearby_pass'] as Map)['refused'] as List;
+      final error = (refused.first as Map)['error'] as String;
+      final client = SetupClient(
+          RecordedDevice({'nearby': {'op': 'nearby', 'ok': false, 'error': error}}), keepAlive: null);
+      const pass = NearbyPass(mac: 'm', challenge: 'c', expires: 1, signature: 's');
+      await expectLater(client.nearby(pass), throwsA(isA<SetupException>().having((e) => e.message, 'm', error)));
+      await client.close();
+    });
+
     test('a timeout while sending reports a silent device', () async {
       final client = SetupClient(_SlowLink(), timeout: const Duration(milliseconds: 20));
       await expectLater(client.hello(), throwsA(isA<SetupException>().having((e) => e.failure, 'f', SetupFailure.silent)));

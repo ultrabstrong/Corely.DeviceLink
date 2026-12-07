@@ -1,6 +1,14 @@
 import asyncio
+import binascii
+import hashlib
 import json
+import os
 import time
+
+CHALLENGE_BYTES = 16
+NEARBY_PASS_LONGEST_S = 600
+LOCKED_OPS = ('hello', 'nearby', 'done', 'cancel')
+LOCKED_ERROR = 'needs a nearby pass'
 
 SETUP_IDLE_MS = 60 * 1000
 SETUP_CONNECTED_IDLE_MS = 3 * 60 * 1000
@@ -33,6 +41,41 @@ def authority(url):
 	return url.split('://', 1)[-1].split('/', 1)[0].split('?', 1)[0].split('#', 1)[0].lower()
 
 
+def _random(n):
+	return os.urandom(n)
+
+
+def nearby_message(mac, challenge, expires):
+	return 'nearby\n{}\n{}\n{}'.format(mac, challenge, expires).encode()
+
+
+def check_nearby_pass(given, public_key, mac, challenge, now, longest_s=NEARBY_PASS_LONGEST_S):
+	if not public_key:
+		raise ValueError("this device does not know its owner's key yet")
+	if now is None:
+		raise ValueError('this device does not know the time yet')
+	expires = given.get('expires')
+	if not isinstance(expires, int) or isinstance(expires, bool):
+		raise ValueError('expires must be a whole number of seconds')
+	if str(given.get('mac', '')).lower() != str(mac or '').lower():
+		raise ValueError('the pass is for another device')
+	if challenge is None or given.get('challenge') != challenge:
+		raise ValueError('the pass is for another connection')
+	if now > expires:
+		raise ValueError('the pass has expired')
+	if expires - now > longest_s:
+		raise ValueError('the pass lasts longer than {} seconds'.format(longest_s))
+	try:
+		signature = binascii.a2b_base64(given.get('signature') or '')
+		key = binascii.a2b_base64(public_key)
+	except (ValueError, TypeError):
+		raise ValueError('the pass is not signed by the owner')
+	from corely.signature import Ed25519SignatureProvider
+	digest = hashlib.sha256(nearby_message(str(mac).lower(), challenge, expires)).digest()
+	if len(signature) != 64 or len(key) != 32 or not Ed25519SignatureProvider().verify(digest, signature, key):
+		raise ValueError('the pass is not signed by the owner')
+
+
 def reply(op, error=None, **fields):
 	answer = {'op': op, 'ok': error is None}
 	if error is not None:
@@ -43,8 +86,13 @@ def reply(op, error=None, **fields):
 
 class SetupProtocol:
 	def __init__(self, info, allowed_hosts, wifi_state=None, on_change=None, on_done=None, last_report=None,
-			networks=None, connect=None, online=None, check_in=None):
+			networks=None, connect=None, online=None, check_in=None, nearby_key=None, now=None, random=None):
 		self.info = info
+		self.nearby_key = nearby_key or (lambda: None)
+		self.now = now or (lambda: None)
+		self.random = random or _random
+		self.locked = False
+		self.challenge = None
 		if isinstance(allowed_hosts, str):
 			raise TypeError('allowed_hosts is a list of hosts, not one string')
 		self.allowed_hosts = [h.lower() for h in allowed_hosts]
@@ -87,6 +135,8 @@ class SetupProtocol:
 		handler = getattr(self, '_op_' + str(op), None)
 		if handler is None:
 			return reply(op, error='unknown op')
+		if self.locked and op not in LOCKED_OPS:
+			return reply(op, error=LOCKED_ERROR)
 		try:
 			return reply(op, **(handler(message) or {}))
 		except ValueError as e:
@@ -96,7 +146,18 @@ class SetupProtocol:
 		answer = dict(self.info)
 		answer['paired'] = bool(self.is_paired())
 		answer['settings_id'] = self.settings_id()
+		if self.locked:
+			self.challenge = binascii.hexlify(self.random(CHALLENGE_BYTES)).decode()
+			answer['challenge'] = self.challenge
 		return answer
+
+	def _op_nearby(self, message):
+		given = message.get('pass')
+		if not isinstance(given, dict):
+			raise ValueError('pass must be an object')
+		check_nearby_pass(given, self.nearby_key(), self.info.get('mac'), self.challenge, self.now())
+		self.challenge = None
+		self.locked = False
 
 	def _op_networks(self, message):
 		return {'networks': self.networks()}
@@ -171,8 +232,11 @@ class SetupMode:
 		self._finished = None
 		self._heard = 0
 
-	async def run(self, idle_ms=SETUP_IDLE_MS, max_ms=SETUP_MAX_MS, connected_idle_ms=SETUP_CONNECTED_IDLE_MS):
+	async def run(self, idle_ms=SETUP_IDLE_MS, max_ms=SETUP_MAX_MS, connected_idle_ms=SETUP_CONNECTED_IDLE_MS,
+			locked=False):
 		self._finished = asyncio.Event()
+		self.protocol.locked = locked
+		self.protocol.challenge = None
 		previous_done = self.protocol.on_done
 
 		def done():
@@ -206,6 +270,8 @@ class SetupMode:
 					pass
 		finally:
 			self.protocol.on_done = previous_done
+			self.protocol.locked = False
+			self.protocol.challenge = None
 			await asyncio.sleep_ms(300)
 			self.peripheral.disconnect()
 			await asyncio.sleep_ms(200)

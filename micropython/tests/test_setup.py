@@ -1,12 +1,13 @@
 import asyncio
+import binascii
 import json
 import time
 import unittest
 
 import harness
 
-from devicelink.setup import (SETUP_CONNECTED_IDLE_MS, SETUP_IDLE_MS, SETUP_MAX_MS, SetupMode, SetupProtocol, authority,
-	reply, strongest_networks)
+from devicelink.setup import (NEARBY_PASS_LONGEST_S, SETUP_CONNECTED_IDLE_MS, SETUP_IDLE_MS, SETUP_MAX_MS, SetupMode,
+	SetupProtocol, authority, check_nearby_pass, nearby_message, reply, strongest_networks)
 
 
 def answer_for(case):
@@ -186,6 +187,88 @@ class HelperTests(unittest.TestCase):
 		self.assertEqual(json.loads(reply('x', error='bad')), {'op': 'x', 'ok': False, 'error': 'bad'})
 
 
+class NearbyPassTests(unittest.TestCase):
+	def setUp(self):
+		self.case = harness.cases()['nearby_pass']
+
+	def protocol(self, public_key='keep', now='keep'):
+		case = self.case
+		key = case['public_key'] if public_key == 'keep' else public_key
+		clock = case['now'] if now == 'keep' else now
+		protocol = SetupProtocol({'mac': case['mac']}, [], nearby_key=lambda: key, now=lambda: clock,
+			random=lambda n: binascii.unhexlify(case['challenge']))
+		protocol.locked = True
+		return protocol
+
+	def given(self, **change):
+		case = self.case
+		given = {'mac': case['mac'], 'challenge': case['challenge'], 'expires': case['expires'],
+			'signature': case['signature']}
+		given.update({k: v for k, v in change.items() if k in given})
+		return given
+
+	def ask(self, protocol, op, **fields):
+		return json.loads(protocol.handle(json.dumps(dict(op=op, **fields))))
+
+	def test_nearby_message_matches_the_conformance_case(self):
+		case = self.case
+		self.assertEqual(nearby_message(case['mac'], case['challenge'], case['expires']), case['message'].encode())
+		self.assertEqual(NEARBY_PASS_LONGEST_S, case['longest_s'])
+
+	def test_check_nearby_pass_takes_the_conformance_pass_and_ignores_mac_case(self):
+		case = self.case
+		given = self.given(mac=case['mac'].upper())
+		check_nearby_pass(given, case['public_key'], case['mac'], case['challenge'], case['now'])
+
+	def test_hello_without_a_lock_gives_no_challenge(self):
+		protocol = self.protocol()
+		protocol.locked = False
+		self.assertNotIn('challenge', self.ask(protocol, 'hello'))
+
+	def test_hello_hands_out_the_challenge_and_a_good_pass_unlocks_the_connection(self):
+		protocol = self.protocol()
+		self.assertEqual(self.ask(protocol, 'hello')['challenge'], self.case['challenge'])
+		self.assertTrue(self.ask(protocol, 'nearby', **{'pass': self.given()})['ok'])
+		self.assertFalse(protocol.locked)
+		self.assertTrue(self.ask(protocol, 'status')['ok'])
+
+	def test_a_pass_works_once(self):
+		protocol = self.protocol()
+		self.ask(protocol, 'hello')
+		self.ask(protocol, 'nearby', **{'pass': self.given()})
+		protocol.locked = True
+		answer = self.ask(protocol, 'nearby', **{'pass': self.given()})
+		self.assertEqual(answer['error'], 'the pass is for another connection')
+
+	def test_every_refused_case_says_why_and_stays_locked(self):
+		for refused in self.case['refused']:
+			change = refused['change']
+			with self.subTest(change):
+				protocol = self.protocol(public_key=change.get('public_key', 'keep'), now=change.get('now', 'keep'))
+				self.ask(protocol, 'hello')
+				answer = self.ask(protocol, 'nearby', **{'pass': self.given(**change)})
+				self.assertEqual(answer['error'], refused['error'])
+				self.assertTrue(protocol.locked)
+
+	def test_locked_allows_only_the_listed_ops(self):
+		protocol = self.protocol()
+		allowed = self.case['locked_ops_allowed']
+		for op in ('networks', 'wifi', 'device_url', 'connect', 'status', 'check_in', 'settings'):
+			with self.subTest(op):
+				answer = self.ask(protocol, op)
+				if op in ('settings',):
+					continue
+				self.assertEqual(answer['error'], self.case['locked_error'])
+		for op in allowed:
+			with self.subTest(op):
+				self.assertNotEqual(self.ask(self.protocol(), op).get('error'), self.case['locked_error'])
+
+	def test_no_pass_before_hello(self):
+		protocol = self.protocol()
+		answer = self.ask(protocol, 'nearby', **{'pass': self.given()})
+		self.assertEqual(answer['error'], 'the pass is for another connection')
+
+
 class FakePeripheral:
 	def __init__(self):
 		self.is_connected = False
@@ -230,6 +313,25 @@ class SetupModeTests(unittest.TestCase):
 		self.assertTrue(peripheral.disconnected)
 		self.assertEqual(light.offs, 1)
 		self.assertIsNone(protocol.on_done)
+
+	def test_run_locked_admits_only_a_pass_until_one_checks_out_and_unlocks_after(self):
+		protocol = SetupProtocol({'mac': 'm'}, [])
+		peripheral = FakePeripheral()
+		mode = SetupMode('Device 00a7', protocol, peripheral=peripheral)
+		seen = []
+
+		async def go():
+			task = asyncio.ensure_future(mode.run(idle_ms=5000, locked=True))
+			await asyncio.sleep(0.05)
+			seen.append(protocol.locked)
+			mode.line('{"op": "status"}')
+			mode.line('{"op": "done"}')
+			return await task
+
+		self.assertTrue(asyncio.run(go()))
+		self.assertEqual(seen, [True])
+		self.assertEqual(json.loads(peripheral.sent[0])['error'], 'needs a nearby pass')
+		self.assertFalse(protocol.locked)
 
 	def test_run_times_out_when_nobody_connects(self):
 		mode = SetupMode('Device 00a7', SetupProtocol({}, []), peripheral=FakePeripheral())

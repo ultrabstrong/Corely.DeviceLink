@@ -162,6 +162,29 @@
     "X-Example-Firmware"
   ],
   "signed_window_s": 300,
+  "nearby_key_header": "X-Example-Nearby-Key",
+  "nearby_pass": {
+    "seed": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+    "public_key": "Kay64UG8yvCyLhqU000LxzYeUm0L/hLIl5S8kyKWbdc=",
+    "mac": "28cdc1a700a7",
+    "challenge": "00112233445566778899aabbccddeeff",
+    "expires": 1765000300,
+    "now": 1765000000,
+    "longest_s": 600,
+    "message": "nearby\n28cdc1a700a7\n00112233445566778899aabbccddeeff\n1765000300",
+    "signature": "NIwepfWHtpwvPFW9HkkGnviVYomdZKkFFrd1fCydtV/PGHZRxv79tdPIYKhstSCCzTSInTkQe3soOgB99PjEBQ==",
+    "refused": [
+      { "change": { "mac": "28cdc1a70000" }, "error": "the pass is for another device" },
+      { "change": { "challenge": "ffeeddccbbaa99887766554433221100" }, "error": "the pass is for another connection" },
+      { "change": { "now": 1765000301 }, "error": "the pass has expired" },
+      { "change": { "now": 1764999000 }, "error": "the pass lasts longer than 600 seconds" },
+      { "change": { "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" }, "error": "the pass is not signed by the owner" },
+      { "change": { "public_key": null }, "error": "this device does not know its owner's key yet" },
+      { "change": { "now": null }, "error": "this device does not know the time yet" }
+    ],
+    "locked_ops_allowed": ["hello", "nearby", "done", "cancel"],
+    "locked_error": "needs a nearby pass"
+  },
   "setup_timing_s": {
     "idle": 60,
     "connected_idle": 180,

@@ -48,6 +48,7 @@ class Hello {
     required this.board,
     required this.paired,
     this.settingsId,
+    this.challenge,
   });
 
   final String mac;
@@ -57,6 +58,9 @@ class Hello {
   final String board;
   final bool paired;
   final String? settingsId;
+  final String? challenge;
+
+  bool get needsNearbyPass => challenge != null;
 
   static Hello fromJson(Map<String, Object?> json) => Hello(
         mac: json['mac'] as String,
@@ -66,6 +70,7 @@ class Hello {
         board: json['board'] as String,
         paired: json['paired'] == true,
         settingsId: json['settings_id'] as String?,
+        challenge: json['challenge'] as String?,
       );
 }
 
@@ -230,6 +235,8 @@ class SetupClient {
 
   Future<void> cancel() => ask('cancel', const {}, (_) {});
 
+  Future<void> nearby(NearbyPass pass) => ask('nearby', {'pass': pass.toJson()}, (_) {});
+
   Future<void> close() async {
     _stopKeepAlive();
     for (final waiting in _waiting) {
@@ -249,4 +256,22 @@ class _Waiting {
 
   final String op;
   final completer = Completer<Map<String, Object?>?>();
+}
+
+class NearbyPass {
+  const NearbyPass({required this.mac, required this.challenge, required this.expires, required this.signature});
+
+  final String mac;
+  final String challenge;
+  final int expires;
+  final String signature;
+
+  static NearbyPass fromJson(Map<String, Object?> json) => NearbyPass(
+        mac: json['mac'] as String,
+        challenge: json['challenge'] as String,
+        expires: json['expires'] as int,
+        signature: json['signature'] as String,
+      );
+
+  Map<String, Object?> toJson() => {'mac': mac, 'challenge': challenge, 'expires': expires, 'signature': signature};
 }
