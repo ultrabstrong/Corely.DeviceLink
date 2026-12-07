@@ -59,7 +59,7 @@ Deliberate departures:
 
 ## As built
 
-- `SetupProtocol` takes `allowed_hosts`: `device_url` then refuses an API address whose host and port, compared without case, are not on the list (security review). The spec names setup mode as the trust boundary until an account signed pass and encrypted Bluetooth.
+- `SetupProtocol` requires `allowed_hosts`: `device_url` refuses an API address whose host and port, compared without case, are not on the list, and an empty list refuses every one (security review: fail closed). The spec names setup mode as the trust boundary until an account signed pass and encrypted Bluetooth.
 
 ## Owner actions
 

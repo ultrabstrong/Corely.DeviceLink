@@ -12,7 +12,7 @@ mpremote mip install github:ultrabstrong/Corely.DeviceLink/micropython@Corely.De
 | `devicelink.request` | `Headers(prefix)`, `signing_message`, `signed_headers`, `answer_versions`, `header`, `url_path`, `parse_http_date`, `SIGNED_WINDOW_S` |
 | `devicelink.setup` | `SetupProtocol` with the frozen messages, `SetupMode` running it over Bluetooth, `strongest_networks`, `reply` |
 
-A product passes `allowed_hosts` (each `host` or `host:port`) so `device_url` takes only its own API, and subclasses `SetupProtocol` to add its own messages (`_op_<name>`) and to say where it keeps things:
+`SetupProtocol(info, allowed_hosts, ...)` needs the product's API hosts (each `host` or `host:port`): `device_url` takes no other, and an empty list takes none. A product subclasses `SetupProtocol` to add its own messages (`_op_<name>`) and to say where it keeps things:
 
 ```python
 class ProductSetup(SetupProtocol):
@@ -27,6 +27,9 @@ class ProductSetup(SetupProtocol):
 
 	def _op_reading(self, message):
 		return {'reading': sensors.now()}
+
+
+setup = ProductSetup(info, ['api.example.com'], wifi_state=wifi_state, connect=go_online)
 ```
 
 Each request:

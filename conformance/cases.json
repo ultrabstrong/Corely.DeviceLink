@@ -437,6 +437,7 @@
         "url": "http://api.example/x/",
         "error": "url must start with https://"
       }
-    ]
+    ],
+    "none_allowed_error": "this device takes no API address"
   }
 }

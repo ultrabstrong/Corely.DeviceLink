@@ -16,7 +16,7 @@ class Configured(SetupProtocol):
 		hello = answers['hello']
 		info = {k: hello[k] for k in ('mac', 'public_key', 'algorithm', 'fw', 'board')}
 		status = answers['status']
-		super().__init__(info,
+		super().__init__(info, ['api.example'],
 			wifi_state=lambda: {'wifi': status['wifi'], 'ip': status['ip']},
 			networks=lambda: answers['networks']['networks'],
 			connect=lambda: None,
@@ -71,12 +71,12 @@ class SetupProtocolTests(unittest.TestCase):
 
 	def test_handle_refuses_bad_url_and_adds_a_trailing_slash(self):
 		self.assertFalse(self.send({'op': 'device_url', 'url': 'http://x/'})['ok'])
-		self.send({'op': 'device_url', 'url': 'https://x/a'})
-		self.assertEqual(self.protocol.staged['device_url'], 'https://x/a/')
+		self.send({'op': 'device_url', 'url': 'https://api.example/a'})
+		self.assertEqual(self.protocol.staged['device_url'], 'https://api.example/a/')
 
 	def test_handle_takes_only_an_allowed_host_for_device_url_in_any_case(self):
 		recorded = self.cases['device_url']
-		protocol = SetupProtocol({}, allowed_hosts=[h.upper() for h in recorded['allowed_hosts']])
+		protocol = SetupProtocol({}, [h.upper() for h in recorded['allowed_hosts']])
 		for url, kept in recorded['allowed']:
 			with self.subTest(url):
 				answer = json.loads(protocol.handle(json.dumps({'op': 'device_url', 'url': url})))
@@ -89,6 +89,12 @@ class SetupProtocolTests(unittest.TestCase):
 				self.assertEqual(answer, {'op': 'device_url', 'ok': False, 'error': case['error']})
 				self.assertNotIn('device_url', protocol.staged)
 
+	def test_handle_refuses_every_device_url_for_no_allowed_hosts(self):
+		protocol = SetupProtocol({}, [])
+		answer = json.loads(protocol.handle(json.dumps({'op': 'device_url', 'url': 'https://api.example/'})))
+		self.assertEqual(answer['error'], self.cases['device_url']['none_allowed_error'])
+		self.assertEqual(protocol.staged, {})
+
 	def test_authority_is_the_lower_cased_host_and_port(self):
 		self.assertEqual(authority('https://API.Example:8443/a?b#c'), 'api.example:8443')
 		self.assertEqual(authority('https://h?x'), 'h')
@@ -100,7 +106,7 @@ class SetupProtocolTests(unittest.TestCase):
 		self.assertEqual(json.loads(self.protocol.handle('{')), {'op': None, 'ok': False, 'error': 'not a JSON object'})
 
 	def test_handle_refuses_connect_and_check_in_without_hooks(self):
-		bare = SetupProtocol({'mac': 'm'})
+		bare = SetupProtocol({'mac': 'm'}, [])
 		for op in ('connect', 'check_in'):
 			with self.subTest(op):
 				self.assertFalse(json.loads(bare.handle(json.dumps({'op': op})))['ok'])
@@ -114,10 +120,10 @@ class SetupProtocolTests(unittest.TestCase):
 
 	def test_commit_saves_what_was_staged_then_forgets_it(self):
 		self.send({'op': 'wifi', 'ssid': 'home', 'password': 'pw'})
-		self.send({'op': 'device_url', 'url': 'https://x/'})
+		self.send({'op': 'device_url', 'url': 'https://api.example/'})
 		self.assertEqual(self.changes, ['wifi', 'device_url'])
 		self.protocol.commit()
-		self.assertEqual(self.protocol.saved, [{'wifi': {'ssid': 'home', 'password': 'pw'}, 'device_url': 'https://x/'}])
+		self.assertEqual(self.protocol.saved, [{'wifi': {'ssid': 'home', 'password': 'pw'}, 'device_url': 'https://api.example/'}])
 		self.protocol.commit()
 		self.assertEqual(len(self.protocol.saved), 1)
 
@@ -135,7 +141,7 @@ class SetupProtocolTests(unittest.TestCase):
 		self.assertEqual(self.done, [True])
 
 	def test_is_paired_settings_id_and_save_default_to_a_new_device(self):
-		bare = SetupProtocol({})
+		bare = SetupProtocol({}, [])
 		self.assertFalse(bare.is_paired())
 		self.assertIsNone(bare.settings_id())
 		self.assertIsNone(bare.save({'a': 1}))
@@ -153,7 +159,7 @@ class SetupProtocolTests(unittest.TestCase):
 	def test_changed_tells_the_listener_and_is_quiet_without_one(self):
 		self.protocol.changed('x')
 		self.assertEqual(self.changes, ['x'])
-		SetupProtocol({}).changed('x')
+		SetupProtocol({}, []).changed('x')
 
 
 class HelperTests(unittest.TestCase):
@@ -204,7 +210,7 @@ class FakeAction:
 
 class SetupModeTests(unittest.TestCase):
 	def test_run_ends_at_done_and_answers_each_line(self):
-		protocol = SetupProtocol({'mac': 'm'})
+		protocol = SetupProtocol({'mac': 'm'}, [])
 		peripheral = FakePeripheral()
 		light = FakeAction()
 		mode = SetupMode('Device 00a7', protocol, advertising_action=light, peripheral=peripheral)
@@ -224,12 +230,12 @@ class SetupModeTests(unittest.TestCase):
 		self.assertIsNone(protocol.on_done)
 
 	def test_run_times_out_when_nobody_connects(self):
-		mode = SetupMode('Device 00a7', SetupProtocol({}), peripheral=FakePeripheral())
+		mode = SetupMode('Device 00a7', SetupProtocol({}, []), peripheral=FakePeripheral())
 		self.assertFalse(asyncio.run(mode.run(idle_ms=50, max_ms=1000)))
 
 	def test_line_hands_a_message_to_the_protocol(self):
 		peripheral = FakePeripheral()
-		mode = SetupMode('n', SetupProtocol({'mac': 'm'}), peripheral=peripheral)
+		mode = SetupMode('n', SetupProtocol({'mac': 'm'}, []), peripheral=peripheral)
 		mode.line('{"op": "nope"}')
 		self.assertFalse(json.loads(peripheral.sent[0])['ok'])
 

@@ -40,10 +40,10 @@ def reply(op, error=None, **fields):
 
 
 class SetupProtocol:
-	def __init__(self, info, wifi_state=None, on_change=None, on_done=None, last_report=None, networks=None,
-			connect=None, online=None, check_in=None, allowed_hosts=None):
+	def __init__(self, info, allowed_hosts, wifi_state=None, on_change=None, on_done=None, last_report=None,
+			networks=None, connect=None, online=None, check_in=None):
 		self.info = info
-		self.allowed_hosts = None if allowed_hosts is None else [h.lower() for h in allowed_hosts]
+		self.allowed_hosts = [h.lower() for h in allowed_hosts]
 		self.wifi_state = wifi_state or (lambda: {'wifi': 'no credentials', 'ip': None})
 		self.on_change = on_change
 		self.on_done = on_done
@@ -112,7 +112,9 @@ class SetupProtocol:
 		if not isinstance(url, str) or not url.startswith('https://'):
 			raise ValueError('url must start with https://')
 		host = authority(url)
-		if self.allowed_hosts is not None and host not in self.allowed_hosts:
+		if not self.allowed_hosts:
+			raise ValueError('this device takes no API address')
+		if host not in self.allowed_hosts:
 			raise ValueError('url must be on ' + ', '.join(self.allowed_hosts) + ', not ' + host)
 		if not url.endswith('/'):
 			url += '/'

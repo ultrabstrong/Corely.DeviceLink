@@ -14,7 +14,7 @@ What an app and a device say over Bluetooth while the device is in setup mode. T
 | `hello` | nothing more | `mac`, `public_key`, `algorithm`, `fw`, `board`, `paired`, `settings_id` |
 | `networks` | nothing more | `networks`: up to 12 found when setup mode began, strongest first, each `ssid`, `rssi` (dBm) and `open`; hidden networks, WiFi Direct ones (`DIRECT-`) and appliance hotspots (`[`) left out |
 | `wifi` | `ssid` (1 to 32 characters), `password` (up to 63) | nothing more; held, not saved, until the device has reported with it |
-| `device_url` | `url`, starting `https://` | nothing more; a trailing `/` is added when missing. A device given a list of allowed hosts refuses any other: the URL's host and port, compared without case, must be exactly one on the list |
+| `device_url` | `url`, starting `https://` | nothing more; a trailing `/` is added when missing. The device takes only its product's own API hosts: the URL's host and port, compared without case, must be exactly one on its list, and a device with an empty list takes none |
 | `connect` | nothing more | `online`: `step`, `reason`, `error`; the device goes online now while the phone stays connected |
 | `status` | nothing more | `wifi`, `ip`, `paired`, `settings_id`, `last_report`, `online` |
 | `check_in` | nothing more | `started`: whether a report began now; refused on a device that cannot report yet |
@@ -29,4 +29,4 @@ Setup mode ends at `done` or `cancel`, after a minute with no phone connected an
 
 ## Security
 
-Setup mode is the trust boundary. It starts only from a button held on the device, lasts a few minutes, and accepts the first phone that connects; nothing on the link proves who that phone is, and on a device without Bluetooth pairing the messages travel unencrypted (the device key does not: only its public half is sent). Two things narrow what a stranger in range could do: the WiFi and API address are held until a report has gone through with them, and a device given its product's allowed hosts takes no API address outside them. A pass signed by the owner's account and encrypted Bluetooth are the next steps; until then, setup mode itself is what is trusted.
+Setup mode is the trust boundary. It starts only from a button held on the device, lasts a few minutes, and accepts the first phone that connects; nothing on the link proves who that phone is, and on a device without Bluetooth pairing the messages travel unencrypted (the device key does not: only its public half is sent). Two things narrow what a stranger in range could do: the WiFi and API address are held until a report has gone through with them, and a device takes no API address outside the hosts its product lists, so the list is never optional. A pass signed by the owner's account and encrypted Bluetooth are the next steps; until then, setup mode itself is what is trusted.
