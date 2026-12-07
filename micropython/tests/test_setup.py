@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 import unittest
 
 import harness
@@ -232,6 +233,39 @@ class SetupModeTests(unittest.TestCase):
 	def test_run_times_out_when_nobody_connects(self):
 		mode = SetupMode('Device 00a7', SetupProtocol({}, []), peripheral=FakePeripheral())
 		self.assertFalse(asyncio.run(mode.run(idle_ms=50, max_ms=1000)))
+
+	def test_run_ends_when_a_connected_phone_goes_quiet(self):
+		peripheral = FakePeripheral()
+		mode = SetupMode('Device 00a7', SetupProtocol({'mac': 'm'}, []), peripheral=peripheral)
+
+		async def go():
+			task = asyncio.ensure_future(mode.run(idle_ms=200, max_ms=5000))
+			await asyncio.sleep(0.05)
+			peripheral.is_connected = True
+			mode.line('{"op": "hello"}')
+			started = time.ticks_ms()
+			finished = await task
+			return finished, time.ticks_diff(time.ticks_ms(), started)
+
+		finished, took = asyncio.run(go())
+		self.assertFalse(finished)
+		self.assertLess(took, 2000)
+		self.assertTrue(peripheral.disconnected)
+
+	def test_messages_keep_it_open_past_the_idle_time(self):
+		peripheral = FakePeripheral()
+		mode = SetupMode('Device 00a7', SetupProtocol({'mac': 'm'}, []), peripheral=peripheral)
+
+		async def go():
+			task = asyncio.ensure_future(mode.run(idle_ms=200, max_ms=5000))
+			for _ in range(6):
+				await asyncio.sleep(0.1)
+				mode.line('{"op": "status"}')
+			self.assertFalse(task.done())
+			mode.line('{"op": "done"}')
+			return await task
+
+		self.assertTrue(asyncio.run(go()))
 
 	def test_line_hands_a_message_to_the_protocol(self):
 		peripheral = FakePeripheral()

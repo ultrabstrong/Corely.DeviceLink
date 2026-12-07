@@ -187,8 +187,6 @@ class SetupMode:
 		try:
 			while True:
 				now = time.ticks_ms()
-				if self.peripheral.is_connected:
-					self._heard = now
 				idle = time.ticks_diff(now, self._heard)
 				left = max_ms - time.ticks_diff(now, started)
 				if idle >= idle_ms or left <= 0:

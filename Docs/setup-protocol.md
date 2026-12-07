@@ -25,7 +25,7 @@ A product adds its own messages beside these (live readings, its settings docume
 
 ## Setup mode
 
-Setup mode ends at `done` or `cancel`, after a minute with no phone connected and no message, or after 10 minutes in all. Nothing is committed until it works: `wifi` and `device_url` are saved only once the device has reported with them.
+Setup mode ends at `done` or `cancel`, after a minute with no message, whether or not a phone is still connected (a phone that stays connected without talking holds nothing open), or after 10 minutes in all. Nothing is committed until it works: `wifi` and `device_url` are saved only once the device has reported with them.
 
 ## Security
 
