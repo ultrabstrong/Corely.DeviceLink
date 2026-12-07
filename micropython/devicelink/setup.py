@@ -286,6 +286,7 @@ class SetupMode:
 				except asyncio.TimeoutError:
 					pass
 		finally:
+			self._locked_run = False
 			self.protocol.on_done = previous_done
 			self.protocol.locked = False
 			self.protocol.challenge = None

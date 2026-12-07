@@ -336,6 +336,8 @@ class SetupModeTests(unittest.TestCase):
 		self.assertEqual(seen, [True])
 		self.assertEqual(json.loads(peripheral.sent[0])['error'], 'needs a nearby pass')
 		self.assertFalse(protocol.locked)
+		mode.connection_ended()
+		self.assertFalse(protocol.locked)
 
 	def test_connection_ended_locks_a_locked_run_again_and_drops_what_it_held(self):
 		protocol = SetupProtocol({'mac': 'm'}, [])

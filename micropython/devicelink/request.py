@@ -9,6 +9,7 @@ class Headers:
 		self.signature = prefix + '-Signature'
 		self.settings_id = prefix + '-Settings-Id'
 		self.firmware = prefix + '-Firmware'
+		self.nearby_key = prefix + '-Nearby-Key'
 
 	def request_names(self):
 		return [self.time, self.signature, self.settings_id, self.firmware]

@@ -22,6 +22,7 @@ class RequestTests(unittest.TestCase):
 		headers = Headers(cases['prefix'])
 		self.assertEqual(headers.request_names(), cases['request_headers'])
 		self.assertEqual(headers.answer_names(), cases['answer_headers'])
+		self.assertEqual(headers.nearby_key, cases['nearby_key_header'])
 
 	def test_request_names_lists_the_four_request_headers(self):
 		self.assertEqual(Headers('X-A').request_names(), ['X-A-Time', 'X-A-Signature', 'X-A-Settings-Id', 'X-A-Firmware'])
