@@ -1,15 +1,15 @@
 SIGNED_WINDOW_S = 300
 
-_MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
 class Headers:
 	def __init__(self, prefix):
-		self.time = prefix + '-Time'
-		self.signature = prefix + '-Signature'
-		self.settings_id = prefix + '-Settings-Id'
-		self.firmware = prefix + '-Firmware'
-		self.nearby_key = prefix + '-Nearby-Key'
+		self.time = prefix + "-Time"
+		self.signature = prefix + "-Signature"
+		self.settings_id = prefix + "-Settings-Id"
+		self.firmware = prefix + "-Firmware"
+		self.nearby_key = prefix + "-Nearby-Key"
 
 	def request_names(self):
 		return [self.time, self.signature, self.settings_id, self.firmware]
@@ -18,12 +18,12 @@ class Headers:
 		return [self.settings_id, self.firmware]
 
 
-def signing_message(method, path, t, body=b'', settings_id=None, firmware=None):
-	return '{}\n{}\n{}\n{}\n{}\n'.format(method, path, int(t), settings_id or '', firmware or '').encode() + (body or b'')
+def signing_message(method, path, t, body=b"", settings_id=None, firmware=None):
+	return "{}\n{}\n{}\n{}\n{}\n".format(method, path, int(t), settings_id or "", firmware or "").encode() + (body or b"")
 
 
 def signed_headers(identity, headers, method, path, t, body=None, settings_id=None, firmware=None):
-	message = signing_message(method, path, t, body or b'', settings_id, firmware)
+	message = signing_message(method, path, t, body or b"", settings_id, firmware)
 	signed = {headers.time: str(int(t)), headers.signature: identity.sign(message)}
 	if settings_id:
 		signed[headers.settings_id] = settings_id
@@ -44,10 +44,14 @@ def header(found, name):
 	return None
 
 
+def authority(url):
+	return url.split("://", 1)[-1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].lower()
+
+
 def url_path(url):
-	rest = url.split('://', 1)[-1]
-	slash = rest.find('/')
-	return rest[slash:] if slash >= 0 else '/'
+	rest = url.split("://", 1)[-1]
+	slash = rest.find("/")
+	return rest[slash:] if slash >= 0 else "/"
 
 
 def days_from_civil(y, m, d):
@@ -62,9 +66,9 @@ def days_from_civil(y, m, d):
 def parse_http_date(value):
 	try:
 		_, day, month, year, clock, zone = value.split()
-		if zone != 'GMT':
+		if zone != "GMT":
 			return None
-		hours, minutes, seconds = (int(p) for p in clock.split(':'))
+		hours, minutes, seconds = (int(p) for p in clock.split(":"))
 		days = days_from_civil(int(year), _MONTHS.index(month) + 1, int(day))
 		return days * 86400 + hours * 3600 + minutes * 60 + seconds
 	except (AttributeError, ValueError):

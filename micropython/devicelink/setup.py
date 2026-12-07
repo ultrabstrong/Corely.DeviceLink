@@ -5,19 +5,22 @@ import json
 import os
 import time
 
+from devicelink.request import authority
+
 CHALLENGE_BYTES = 16
 NEARBY_PASS_LONGEST_S = 600
-LOCKED_OPS = ('hello', 'nearby', 'done', 'cancel')
-LOCKED_ERROR = 'needs a nearby pass'
+LOCKED_OPS = ("hello", "nearby", "done", "cancel")
+LOCKED_ERROR = "needs a nearby pass"
+KEPT_FROM_PASS_ERROR = "this needs the button held on the device"
 
 SETUP_IDLE_MS = 60 * 1000
 SETUP_CONNECTED_IDLE_MS = 3 * 60 * 1000
 SETUP_MAX_MS = 10 * 60 * 1000
 IDLE_CHECK_MS = 1000
-URL_HOST_REFUSED = ('?', '#', '@', '\\')
+URL_HOST_REFUSED = ("?", "#", "@", "\\")
 NETWORKS_SHOWN = 12
 OPEN_SECURITY = 0
-NOT_A_HOME_NETWORK = ('DIRECT-', '[')
+NOT_A_HOME_NETWORK = ("DIRECT-", "[")
 SSID_MAX = 32
 PASSWORD_MAX = 63
 
@@ -32,13 +35,9 @@ def strongest_networks(found, limit=NETWORKS_SHOWN):
 			continue
 		if not name or name.startswith(NOT_A_HOME_NETWORK):
 			continue
-		if name not in best or rssi > best[name]['rssi']:
-			best[name] = {'ssid': name, 'rssi': rssi, 'open': security == OPEN_SECURITY}
-	return sorted(best.values(), key=lambda n: -n['rssi'])[:limit]
-
-
-def authority(url):
-	return url.split('://', 1)[-1].split('/', 1)[0].split('?', 1)[0].split('#', 1)[0].lower()
+		if name not in best or rssi > best[name]["rssi"]:
+			best[name] = {"ssid": name, "rssi": rssi, "open": security == OPEN_SECURITY}
+	return sorted(best.values(), key=lambda n: -n["rssi"])[:limit]
 
 
 def _random(n):
@@ -46,57 +45,60 @@ def _random(n):
 
 
 def nearby_message(mac, challenge, expires):
-	return 'nearby\n{}\n{}\n{}'.format(mac, challenge, expires).encode()
+	return "nearby\n{}\n{}\n{}".format(mac, challenge, expires).encode()
 
 
 def check_nearby_pass(given, public_key, mac, challenge, now, longest_s=NEARBY_PASS_LONGEST_S):
 	if not public_key:
 		raise ValueError("this device does not know its owner's key yet")
 	if now is None:
-		raise ValueError('this device does not know the time yet')
-	expires = given.get('expires')
+		raise ValueError("this device does not know the time yet")
+	expires = given.get("expires")
 	if not isinstance(expires, int) or isinstance(expires, bool):
-		raise ValueError('expires must be a whole number of seconds')
-	if str(given.get('mac', '')).lower() != str(mac or '').lower():
-		raise ValueError('the pass is for another device')
-	if challenge is None or given.get('challenge') != challenge:
-		raise ValueError('the pass is for another connection')
+		raise ValueError("expires must be a whole number of seconds")
+	if str(given.get("mac", "")).lower() != str(mac or "").lower():
+		raise ValueError("the pass is for another device")
+	if challenge is None or given.get("challenge") != challenge:
+		raise ValueError("the pass is for another connection")
 	if now > expires:
-		raise ValueError('the pass has expired')
+		raise ValueError("the pass has expired")
 	if expires - now > longest_s:
-		raise ValueError('the pass lasts longer than {} seconds'.format(longest_s))
+		raise ValueError("the pass lasts longer than {} seconds".format(longest_s))
 	try:
-		signature = binascii.a2b_base64(given.get('signature') or '')
+		signature = binascii.a2b_base64(given.get("signature") or "")
 		key = binascii.a2b_base64(public_key)
 	except (ValueError, TypeError):
-		raise ValueError('the pass is not signed by the owner')
+		raise ValueError("the pass is not signed by the owner")
 	from corely.signature import Ed25519SignatureProvider
 	digest = hashlib.sha256(nearby_message(str(mac).lower(), challenge, expires)).digest()
 	if len(signature) != 64 or len(key) != 32 or not Ed25519SignatureProvider().verify(digest, signature, key):
-		raise ValueError('the pass is not signed by the owner')
+		raise ValueError("the pass is not signed by the owner")
 
 
 def reply(op, error=None, **fields):
-	answer = {'op': op, 'ok': error is None}
+	answer = {"op": op, "ok": error is None}
 	if error is not None:
-		answer['error'] = error
+		answer["error"] = error
 	answer.update(fields)
-	return json.dumps(answer) + '\n'
+	return json.dumps(answer) + "\n"
 
 
 class SetupProtocol:
 	def __init__(self, info, allowed_hosts, wifi_state=None, on_change=None, on_done=None, last_report=None,
-			networks=None, connect=None, online=None, check_in=None, nearby_key=None, now=None, random=None):
+			networks=None, connect=None, online=None, check_in=None, nearby_key=None, now=None, random=None,
+			kept_from_pass=()):
 		self.info = info
 		self.nearby_key = nearby_key or (lambda: None)
 		self.now = now or (lambda: None)
 		self.random = random or _random
 		self.locked = False
 		self.challenge = None
+		self.passed = False
+		self.kept_from_pass = tuple(kept_from_pass)
 		if isinstance(allowed_hosts, str):
-			raise TypeError('allowed_hosts is a list of hosts, not one string')
+			raise TypeError("allowed_hosts is a list of hosts, not one string")
 		self.allowed_hosts = [h.lower() for h in allowed_hosts]
-		self.wifi_state = wifi_state or (lambda: {'wifi': 'no credentials', 'ip': None})
+		self.wifi_state = wifi_state or (lambda: {"wifi": "no credentials", "ip": None})
 		self.on_change = on_change
 		self.on_done = on_done
 		self.last_report = last_report or (lambda: None)
@@ -130,13 +132,15 @@ class SetupProtocol:
 			if not isinstance(message, dict):
 				raise ValueError
 		except ValueError:
-			return reply(None, error='not a JSON object')
-		op = message.get('op')
-		handler = getattr(self, '_op_' + str(op), None)
+			return reply(None, error="not a JSON object")
+		op = message.get("op")
+		handler = getattr(self, "_op_" + str(op), None)
 		if handler is None:
-			return reply(op, error='unknown op')
+			return reply(op, error="unknown op")
 		if self.locked and op not in LOCKED_OPS:
 			return reply(op, error=LOCKED_ERROR)
+		if self.passed and op in self.kept_from_pass:
+			return reply(op, error=KEPT_FROM_PASS_ERROR)
 		try:
 			return reply(op, **(handler(message) or {}))
 		except ValueError as e:
@@ -144,68 +148,69 @@ class SetupProtocol:
 
 	def _op_hello(self, message):
 		answer = dict(self.info)
-		answer['paired'] = bool(self.is_paired())
-		answer['settings_id'] = self.settings_id()
+		answer["paired"] = bool(self.is_paired())
+		answer["settings_id"] = self.settings_id()
 		if self.locked:
 			self.challenge = binascii.hexlify(self.random(CHALLENGE_BYTES)).decode()
-			answer['challenge'] = self.challenge
+			answer["challenge"] = self.challenge
 		return answer
 
 	def _op_nearby(self, message):
-		given = message.get('pass')
+		given = message.get("pass")
 		if not isinstance(given, dict):
-			raise ValueError('pass must be an object')
-		check_nearby_pass(given, self.nearby_key(), self.info.get('mac'), self.challenge, self.now())
+			raise ValueError("pass must be an object")
+		check_nearby_pass(given, self.nearby_key(), self.info.get("mac"), self.challenge, self.now())
 		self.challenge = None
 		self.locked = False
+		self.passed = True
 
 	def _op_networks(self, message):
-		return {'networks': self.networks()}
+		return {"networks": self.networks()}
 
 	def _op_wifi(self, message):
-		ssid = message.get('ssid')
-		password = message.get('password')
+		ssid = message.get("ssid")
+		password = message.get("password")
 		if not isinstance(ssid, str) or not ssid or len(ssid) > SSID_MAX:
-			raise ValueError('ssid must be 1 to {} characters'.format(SSID_MAX))
+			raise ValueError("ssid must be 1 to {} characters".format(SSID_MAX))
 		if not isinstance(password, str) or len(password) > PASSWORD_MAX:
-			raise ValueError('password must be up to {} characters'.format(PASSWORD_MAX))
-		self.staged['wifi'] = {'ssid': ssid, 'password': password}
-		self.changed('wifi')
+			raise ValueError("password must be up to {} characters".format(PASSWORD_MAX))
+		self.staged["wifi"] = {"ssid": ssid, "password": password}
+		self.changed("wifi")
 
 	def _op_device_url(self, message):
-		url = message.get('url')
-		if not isinstance(url, str) or not url.startswith('https://'):
-			raise ValueError('url must start with https://')
+		url = message.get("url")
+		if not isinstance(url, str) or not url.startswith("https://"):
+			raise ValueError("url must start with https://")
 		host = authority(url)
 		if not self.allowed_hosts:
-			raise ValueError('this device takes no API address')
+			raise ValueError("this device takes no API address")
 		if host not in self.allowed_hosts:
-			raise ValueError('url must be on ' + ', '.join(self.allowed_hosts) + ', not ' + host)
-		if any(c in url.split('/', 3)[2] for c in URL_HOST_REFUSED):
-			raise ValueError('url host must not hold ?, #, @ or \\')
-		if not url.endswith('/'):
-			url += '/'
-		self.staged['device_url'] = url
-		self.changed('device_url')
+			raise ValueError("url must be on " + ", ".join(self.allowed_hosts) + ", not " + host)
+		if any(c in url.split("/", 3)[2] for c in URL_HOST_REFUSED):
+			raise ValueError("url host must not hold ?, #, @ or \\")
+		if not url.endswith("/"):
+			url += "/"
+		self.staged["device_url"] = url
+		self.changed("device_url")
 
 	def _op_connect(self, message):
 		if self.connect is None:
-			raise ValueError('this device cannot go online during pairing')
+			raise ValueError("this device cannot go online during pairing")
 		self.connect()
-		return {'online': self.online()}
+		return {"online": self.online()}
 
 	def _op_status(self, message):
 		answer = dict(self.wifi_state())
-		answer['paired'] = bool(self.is_paired())
-		answer['settings_id'] = self.settings_id()
-		answer['last_report'] = self.last_report()
-		answer['online'] = self.online()
+		answer["paired"] = bool(self.is_paired())
+		answer["settings_id"] = self.settings_id()
+		answer["last_report"] = self.last_report()
+		answer["online"] = self.online()
 		return answer
 
 	def _op_check_in(self, message):
 		if self.check_in is None:
-			raise ValueError('this device cannot check in during pairing')
-		return {'started': self.check_in()}
+			raise ValueError("this device cannot check in during pairing")
+		return {"started": self.check_in()}
 
 	def _op_cancel(self, message):
 		self.discard()
@@ -253,6 +258,7 @@ class SetupMode:
 		self._finished = asyncio.Event()
 		self.protocol.locked = locked
 		self.protocol.challenge = None
+		self.protocol.passed = False
 		previous_done = self.protocol.on_done
 
 		def done():
@@ -290,6 +296,7 @@ class SetupMode:
 			self.protocol.on_done = previous_done
 			self.protocol.locked = False
 			self.protocol.challenge = None
+			self.protocol.passed = False
 			await asyncio.sleep_ms(300)
 			self.peripheral.disconnect()
 			await asyncio.sleep_ms(200)
@@ -303,6 +310,7 @@ class SetupMode:
 		if self._locked_run:
 			self.protocol.locked = True
 			self.protocol.challenge = None
+			self.protocol.passed = False
 			self.protocol.discard()
 
 	def line(self, line):

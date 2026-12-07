@@ -183,7 +183,8 @@
       { "change": { "now": null }, "error": "this device does not know the time yet" }
     ],
     "locked_ops_allowed": ["hello", "nearby", "done", "cancel"],
-    "locked_error": "needs a nearby pass"
+    "locked_error": "needs a nearby pass",
+    "kept_from_pass_error": "this needs the button held on the device"
   },
   "setup_timing_s": {
     "idle": 60,
