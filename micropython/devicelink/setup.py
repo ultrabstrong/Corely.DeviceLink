@@ -1,0 +1,205 @@
+import asyncio
+import json
+import time
+
+SETUP_IDLE_MS = 60 * 1000
+SETUP_MAX_MS = 10 * 60 * 1000
+CONNECTED_CHECK_MS = 1000
+NETWORKS_SHOWN = 12
+OPEN_SECURITY = 0
+NOT_A_HOME_NETWORK = ('DIRECT-', '[')
+SSID_MAX = 32
+PASSWORD_MAX = 63
+
+
+def strongest_networks(found, limit=NETWORKS_SHOWN):
+	best = {}
+	for entry in found:
+		ssid, rssi, security = entry[0], entry[3], entry[4]
+		try:
+			name = ssid.decode()
+		except UnicodeError:
+			continue
+		if not name or name.startswith(NOT_A_HOME_NETWORK):
+			continue
+		if name not in best or rssi > best[name]['rssi']:
+			best[name] = {'ssid': name, 'rssi': rssi, 'open': security == OPEN_SECURITY}
+	return sorted(best.values(), key=lambda n: -n['rssi'])[:limit]
+
+
+def reply(op, error=None, **fields):
+	answer = {'op': op, 'ok': error is None}
+	if error is not None:
+		answer['error'] = error
+	answer.update(fields)
+	return json.dumps(answer) + '\n'
+
+
+class SetupProtocol:
+	def __init__(self, info, wifi_state=None, on_change=None, on_done=None, last_report=None, networks=None,
+			connect=None, online=None, check_in=None):
+		self.info = info
+		self.wifi_state = wifi_state or (lambda: {'wifi': 'no credentials', 'ip': None})
+		self.on_change = on_change
+		self.on_done = on_done
+		self.last_report = last_report or (lambda: None)
+		self.networks = networks or (lambda: [])
+		self.connect = connect
+		self.online = online or (lambda: None)
+		self.check_in = check_in
+		self.staged = {}
+		self.cancelled = False
+
+	def is_paired(self):
+		return False
+
+	def settings_id(self):
+		return None
+
+	def save(self, staged):
+		pass
+
+	def commit(self):
+		if self.staged:
+			self.save(self.staged)
+		self.staged = {}
+
+	def discard(self):
+		self.staged = {}
+
+	def handle(self, line):
+		try:
+			message = json.loads(line)
+			if not isinstance(message, dict):
+				raise ValueError
+		except ValueError:
+			return reply(None, error='not a JSON object')
+		op = message.get('op')
+		handler = getattr(self, '_op_' + str(op), None)
+		if handler is None:
+			return reply(op, error='unknown op')
+		try:
+			return reply(op, **(handler(message) or {}))
+		except ValueError as e:
+			return reply(op, error=str(e))
+
+	def _op_hello(self, message):
+		answer = dict(self.info)
+		answer['paired'] = bool(self.is_paired())
+		answer['settings_id'] = self.settings_id()
+		return answer
+
+	def _op_networks(self, message):
+		return {'networks': self.networks()}
+
+	def _op_wifi(self, message):
+		ssid = message.get('ssid')
+		password = message.get('password')
+		if not isinstance(ssid, str) or not ssid or len(ssid) > SSID_MAX:
+			raise ValueError('ssid must be 1 to {} characters'.format(SSID_MAX))
+		if not isinstance(password, str) or len(password) > PASSWORD_MAX:
+			raise ValueError('password must be up to {} characters'.format(PASSWORD_MAX))
+		self.staged['wifi'] = {'ssid': ssid, 'password': password}
+		self.changed('wifi')
+
+	def _op_device_url(self, message):
+		url = message.get('url')
+		if not isinstance(url, str) or not url.startswith('https://'):
+			raise ValueError('url must start with https://')
+		if not url.endswith('/'):
+			url += '/'
+		self.staged['device_url'] = url
+		self.changed('device_url')
+
+	def _op_connect(self, message):
+		if self.connect is None:
+			raise ValueError('this device cannot go online during pairing')
+		self.connect()
+		return {'online': self.online()}
+
+	def _op_status(self, message):
+		answer = dict(self.wifi_state())
+		answer['paired'] = bool(self.is_paired())
+		answer['settings_id'] = self.settings_id()
+		answer['last_report'] = self.last_report()
+		answer['online'] = self.online()
+		return answer
+
+	def _op_check_in(self, message):
+		if self.check_in is None:
+			raise ValueError('this device cannot check in during pairing')
+		return {'started': self.check_in()}
+
+	def _op_cancel(self, message):
+		self.discard()
+		self.cancelled = True
+		if self.on_done:
+			self.on_done()
+
+	def _op_done(self, message):
+		if self.on_done:
+			self.on_done()
+
+	def changed(self, what):
+		if self.on_change:
+			self.on_change(what)
+
+
+class SetupMode:
+	def __init__(self, name, protocol, advertising_action=None, connected_action=None, peripheral=None):
+		self.name = name
+		self.protocol = protocol
+		self.advertising_action = advertising_action
+		self.connected_action = connected_action
+		self.peripheral = peripheral
+		self._finished = None
+		self._heard = 0
+
+	async def run(self, idle_ms=SETUP_IDLE_MS, max_ms=SETUP_MAX_MS):
+		self._finished = asyncio.Event()
+		previous_done = self.protocol.on_done
+
+		def done():
+			if previous_done:
+				previous_done()
+			self._finished.set()
+
+		self.protocol.on_done = done
+		if self.peripheral is None:
+			from corely.ble_peripheral import BleUartPeripheral
+			self.peripheral = BleUartPeripheral(
+				self.name, on_line=self.line, rx_size=200,
+				advertising_action=self.advertising_action,
+				connected_action=self.connected_action)
+		task = asyncio.create_task(self.peripheral.run())
+		started = self._heard = time.ticks_ms()
+		finished = False
+		try:
+			while True:
+				now = time.ticks_ms()
+				if self.peripheral.is_connected:
+					self._heard = now
+				idle = time.ticks_diff(now, self._heard)
+				left = max_ms - time.ticks_diff(now, started)
+				if idle >= idle_ms or left <= 0:
+					break
+				try:
+					await asyncio.wait_for_ms(self._finished.wait(), min(idle_ms - idle, left, CONNECTED_CHECK_MS))
+					finished = True
+					break
+				except asyncio.TimeoutError:
+					pass
+		finally:
+			self.protocol.on_done = previous_done
+			await asyncio.sleep_ms(300)
+			self.peripheral.disconnect()
+			await asyncio.sleep_ms(200)
+			task.cancel()
+			for action in (self.advertising_action, self.connected_action):
+				if action:
+					action.off()
+		return finished
+
+	def line(self, line):
+		self._heard = time.ticks_ms()
+		self.peripheral.send(self.protocol.handle(line))

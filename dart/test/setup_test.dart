@@ -1,0 +1,142 @@
+import 'dart:async';
+
+import 'package:corely_device_link/corely_device_link.dart';
+import 'package:test/test.dart';
+
+import 'support.dart';
+
+void main() {
+  final recorded = cases();
+  final setup = [for (final c in recorded['setup'] as List) c as Map<String, Object?>];
+  final answers = {
+    for (final c in setup) (c['request'] as Map)['op'] as String: c['answer'] as Map<String, Object?>,
+  };
+  final requests = {for (final c in setup) (c['request'] as Map)['op'] as String: c['request'] as Map<String, Object?>};
+
+  group('frozen setup messages', () {
+    test('every request goes out exactly as recorded and every answer reads', () async {
+      final device = RecordedDevice(answers);
+      final client = SetupClient(device);
+      final hello = await client.hello();
+      expect(hello.publicKey, (answers['hello']!)['public_key']);
+      expect(hello.paired, isFalse);
+      expect(hello.settingsId, isNull);
+      final networks = await client.networks();
+      expect(networks.single.ssid, 'home');
+      expect(networks.single.open, isFalse);
+      final wifi = requests['wifi']!;
+      await client.wifi(wifi['ssid'] as String, wifi['password'] as String);
+      await client.deviceUrl(requests['device_url']!['url'] as String);
+      expect((await client.connect())!.step, 'joining_wifi');
+      final status = await client.status();
+      expect(status.joined, isTrue);
+      expect(status.paired, isTrue);
+      expect(status.lastReportStatus, 200);
+      expect(status.online!.done, isTrue);
+      expect(await client.checkIn(), isTrue);
+      await client.done();
+      await client.cancel();
+      expect(device.sent, [for (final c in setup) c['request']]);
+    });
+
+    test('a refusal carries the device error', () async {
+      final refused = recorded['refused'] as Map<String, Object?>;
+      final client = SetupClient(RecordedDevice({'wifi': refused}));
+      expect(
+        () => client.wifi('', 'x'),
+        throwsA(isA<SetupException>()
+            .having((e) => e.failure, 'failure', SetupFailure.refused)
+            .having((e) => e.message, 'message', refused['error'])),
+      );
+    });
+  });
+
+  group('SetupClient', () {
+    test('a silent device times out', () async {
+      final client = SetupClient(RecordedDevice(answers, silent: true), timeout: const Duration(milliseconds: 20));
+      await expectLater(client.hello(), throwsA(isA<SetupException>().having((e) => e.failure, 'f', SetupFailure.silent)));
+    });
+
+    test('a failed send reports a closed link', () async {
+      final client = SetupClient(RecordedDevice(answers, failSend: true));
+      await expectLater(client.hello(), throwsA(isA<SetupException>().having((e) => e.failure, 'f', SetupFailure.closed)));
+    });
+
+    test('an answer in an unknown shape is a bad reply', () async {
+      final client = SetupClient(RecordedDevice({'hello': {'op': 'hello', 'ok': true, 'mac': 5}}));
+      await expectLater(client.hello(), throwsA(isA<SetupException>().having((e) => e.failure, 'f', SetupFailure.badReply)));
+    });
+
+    test('closing completes waiting requests as closed and closes the link', () async {
+      final device = RecordedDevice(answers, silent: true);
+      final client = SetupClient(device);
+      final waiting = expectLater(
+          client.hello(), throwsA(isA<SetupException>().having((e) => e.failure, 'f', SetupFailure.closed)));
+      await Future<void>.delayed(Duration.zero);
+      await client.close();
+      await waiting;
+      expect(device.closed, isTrue);
+    });
+
+    test('lines that are not JSON objects are ignored', () async {
+      final device = RecordedDevice(answers, silent: true);
+      final client = SetupClient(device, timeout: const Duration(seconds: 1));
+      final waiting = client.request('hello');
+      await Future<void>.delayed(Duration.zero);
+      device.say('not json');
+      device.say('[1]');
+      device.say('{"op": "hello", "ok": true}');
+      expect((await waiting)['ok'], isTrue);
+    });
+
+    test('a timeout while sending reports a silent device', () async {
+      final client = SetupClient(_SlowLink(), timeout: const Duration(milliseconds: 20));
+      await expectLater(client.hello(), throwsA(isA<SetupException>().having((e) => e.failure, 'f', SetupFailure.silent)));
+    });
+  });
+
+  group('models', () {
+    test('LineAssembler joins split writes and splits on newlines', () {
+      final lines = LineAssembler();
+      expect(lines.add('{"op":'.codeUnits), isEmpty);
+      expect(lines.add('"x"}\n{"op":"y"}\r\n'.codeUnits), ['{"op":"x"}', '{"op":"y"}']);
+    });
+
+    test('OnlineStep reads failures and ignores other shapes', () {
+      final failed = OnlineStep.fromJson({'step': 'failed', 'reason': 'wifi', 'error': 'could not join'})!;
+      expect(failed.failed, isTrue);
+      expect(failed.done, isFalse);
+      expect(failed.reason, 'wifi');
+      expect(OnlineStep.fromJson(null), isNull);
+      expect(OnlineStep.fromJson({'step': 3}), isNull);
+    });
+
+    test('SetupStatus reads what is there and defaults the rest', () {
+      final status = SetupStatus.fromJson({'paired': false});
+      expect(status.wifi, 'unknown');
+      expect(status.joined, isFalse);
+      expect(status.lastReportStatus, isNull);
+      expect(status.online, isNull);
+    });
+
+    test('WifiNetwork skips entries without a name or signal', () {
+      expect(WifiNetwork.listFromJson([{'ssid': 'a'}, 5, {'ssid': 'b', 'rssi': -1, 'open': true}]).single.open, isTrue);
+      expect(WifiNetwork.listFromJson(null), isEmpty);
+    });
+
+    test('SetupException names its op', () {
+      expect(const SetupException(SetupFailure.refused, 'wifi', 'no').toString(), 'wifi: no');
+    });
+  });
+}
+
+class _SlowLink implements SetupLink {
+  @override
+  Stream<String> get lines => const Stream.empty();
+
+  @override
+  Future<void> send(String line) => Completer<void>().future;
+
+  @override
+  Future<void> close() async {}
+}
