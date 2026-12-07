@@ -27,6 +27,10 @@ def strongest_networks(found, limit=NETWORKS_SHOWN):
 	return sorted(best.values(), key=lambda n: -n['rssi'])[:limit]
 
 
+def authority(url):
+	return url.split('://', 1)[-1].split('/', 1)[0].split('?', 1)[0].split('#', 1)[0].lower()
+
+
 def reply(op, error=None, **fields):
 	answer = {'op': op, 'ok': error is None}
 	if error is not None:
@@ -37,8 +41,9 @@ def reply(op, error=None, **fields):
 
 class SetupProtocol:
 	def __init__(self, info, wifi_state=None, on_change=None, on_done=None, last_report=None, networks=None,
-			connect=None, online=None, check_in=None):
+			connect=None, online=None, check_in=None, allowed_hosts=None):
 		self.info = info
+		self.allowed_hosts = None if allowed_hosts is None else [h.lower() for h in allowed_hosts]
 		self.wifi_state = wifi_state or (lambda: {'wifi': 'no credentials', 'ip': None})
 		self.on_change = on_change
 		self.on_done = on_done
@@ -106,6 +111,9 @@ class SetupProtocol:
 		url = message.get('url')
 		if not isinstance(url, str) or not url.startswith('https://'):
 			raise ValueError('url must start with https://')
+		host = authority(url)
+		if self.allowed_hosts is not None and host not in self.allowed_hosts:
+			raise ValueError('url must be on ' + ', '.join(self.allowed_hosts) + ', not ' + host)
 		if not url.endswith('/'):
 			url += '/'
 		self.staged['device_url'] = url

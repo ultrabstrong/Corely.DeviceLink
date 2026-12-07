@@ -52,7 +52,7 @@ After an answer announcing a version it does not run, the device fetches `https:
 
 Getting onto the right version never depends on versions. **New fields and new messages may be added. What is listed here never changes meaning and never goes away**, and every side ignores fields it does not know.
 
-1. The setup messages and their fields ([setup protocol](setup-protocol.md), Frozen messages).
+1. The setup messages and their fields ([setup protocol](setup-protocol.md), Frozen messages). Refusing an API address outside a product's allowed hosts does not change a message: a refusal is the usual `ok` false with `error`.
 2. The signed request: the four headers, the message format and the signature, and the two answer headers.
 3. The release: `/firmware/manifest.json` with `version`, `files` (`path`, `size`, `sha256`) and `signature`. A release key changes only through a release signed by the old one.
 4. `GET /api/v1/versions` and its four fields.

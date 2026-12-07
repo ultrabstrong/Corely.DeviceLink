@@ -392,5 +392,51 @@
       "size",
       "sha256"
     ]
+  },
+  "device_url": {
+    "allowed_hosts": [
+      "api.example",
+      "localhost:8443"
+    ],
+    "allowed": [
+      [
+        "https://api.example/api/v1/device-link/x/",
+        "https://api.example/api/v1/device-link/x/"
+      ],
+      [
+        "https://API.Example/api/v1/device-link/x",
+        "https://API.Example/api/v1/device-link/x/"
+      ],
+      [
+        "https://localhost:8443/api/v1/device-link/x/",
+        "https://localhost:8443/api/v1/device-link/x/"
+      ]
+    ],
+    "refused": [
+      {
+        "url": "https://api.example.evil/api/v1/device-link/x/",
+        "error": "url must be on api.example, localhost:8443, not api.example.evil"
+      },
+      {
+        "url": "https://evil/api.example/",
+        "error": "url must be on api.example, localhost:8443, not evil"
+      },
+      {
+        "url": "https://api.example:8443/x/",
+        "error": "url must be on api.example, localhost:8443, not api.example:8443"
+      },
+      {
+        "url": "https://localhost/x/",
+        "error": "url must be on api.example, localhost:8443, not localhost"
+      },
+      {
+        "url": "https://api.example@evil/x/",
+        "error": "url must be on api.example, localhost:8443, not api.example@evil"
+      },
+      {
+        "url": "http://api.example/x/",
+        "error": "url must start with https://"
+      }
+    ]
   }
 }

@@ -1,6 +1,6 @@
 # The device link as its own library
 
-**Status:** building 1.0.0 of all three packages, then Bellwether adopts them.
+**Status:** released as Corely.DeviceLink 1.0.0, Corely.DeviceLink.MicroPython 1.0.0 and Corely.DeviceLink.Dart 1.0.0. Bellwether's adoption is tracked in Bellwether's own plans.
 
 ## Why
 
@@ -56,6 +56,10 @@ Deliberate departures:
 - **Corely.MicroPython comes from a pinned tag** (`micropython/deps.json`, fetched by `scripts/deps.py`) rather than being vendored, because this repository only needs it for tests and `mip` resolves it for boards.
 - **Dart is not published to pub.dev.** There is no Dart precedent in the suite; a git dependency at a tag keeps the release in this repository, as `mip` does for MicroPython.
 - **No `Directory.Packages.props`.** Corely.IAM has none; DocsToData's central package management is an application's choice.
+
+## As built
+
+- `SetupProtocol` takes `allowed_hosts`: `device_url` then refuses an API address whose host and port, compared without case, are not on the list (security review). The spec names setup mode as the trust boundary until an account signed pass and encrypted Bluetooth.
 
 ## Owner actions
 

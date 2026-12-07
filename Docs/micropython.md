@@ -12,7 +12,7 @@ mpremote mip install github:ultrabstrong/Corely.DeviceLink/micropython@Corely.De
 | `devicelink.request` | `Headers(prefix)`, `signing_message`, `signed_headers`, `answer_versions`, `header`, `url_path`, `parse_http_date`, `SIGNED_WINDOW_S` |
 | `devicelink.setup` | `SetupProtocol` with the frozen messages, `SetupMode` running it over Bluetooth, `strongest_networks`, `reply` |
 
-A product subclasses `SetupProtocol` to add its own messages (`_op_<name>`) and to say where it keeps things:
+A product passes `allowed_hosts` (each `host` or `host:port`) so `device_url` takes only its own API, and subclasses `SetupProtocol` to add its own messages (`_op_<name>`) and to say where it keeps things:
 
 ```python
 class ProductSetup(SetupProtocol):

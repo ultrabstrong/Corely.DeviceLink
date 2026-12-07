@@ -4,7 +4,7 @@ import unittest
 
 import harness
 
-from devicelink.setup import SetupMode, SetupProtocol, reply, strongest_networks
+from devicelink.setup import SetupMode, SetupProtocol, authority, reply, strongest_networks
 
 
 def answer_for(case):
@@ -73,6 +73,26 @@ class SetupProtocolTests(unittest.TestCase):
 		self.assertFalse(self.send({'op': 'device_url', 'url': 'http://x/'})['ok'])
 		self.send({'op': 'device_url', 'url': 'https://x/a'})
 		self.assertEqual(self.protocol.staged['device_url'], 'https://x/a/')
+
+	def test_handle_takes_only_an_allowed_host_for_device_url_in_any_case(self):
+		recorded = self.cases['device_url']
+		protocol = SetupProtocol({}, allowed_hosts=[h.upper() for h in recorded['allowed_hosts']])
+		for url, kept in recorded['allowed']:
+			with self.subTest(url):
+				answer = json.loads(protocol.handle(json.dumps({'op': 'device_url', 'url': url})))
+				self.assertEqual(answer, {'op': 'device_url', 'ok': True})
+				self.assertEqual(protocol.staged['device_url'], kept)
+		for case in recorded['refused']:
+			with self.subTest(case['url']):
+				protocol.discard()
+				answer = json.loads(protocol.handle(json.dumps({'op': 'device_url', 'url': case['url']})))
+				self.assertEqual(answer, {'op': 'device_url', 'ok': False, 'error': case['error']})
+				self.assertNotIn('device_url', protocol.staged)
+
+	def test_authority_is_the_lower_cased_host_and_port(self):
+		self.assertEqual(authority('https://API.Example:8443/a?b#c'), 'api.example:8443')
+		self.assertEqual(authority('https://h?x'), 'h')
+		self.assertEqual(authority('https://user@h/x'), 'user@h')
 
 	def test_handle_answers_unknown_op_and_non_objects(self):
 		self.assertEqual(self.send({'op': 'nope'}), {'op': 'nope', 'ok': False, 'error': 'unknown op'})
