@@ -33,6 +33,8 @@ class RecordedDevice implements SetupLink {
 
   void say(String line) => _lines.add(line);
 
+  Future<void> end() => _lines.close();
+
   @override
   Future<void> close() async => closed = true;
 }

@@ -5,7 +5,8 @@ import unittest
 
 import harness
 
-from devicelink.setup import SetupMode, SetupProtocol, authority, reply, strongest_networks
+from devicelink.setup import (SETUP_CONNECTED_IDLE_MS, SETUP_IDLE_MS, SETUP_MAX_MS, SetupMode, SetupProtocol, authority,
+	reply, strongest_networks)
 
 
 def answer_for(case):
@@ -234,14 +235,14 @@ class SetupModeTests(unittest.TestCase):
 		mode = SetupMode('Device 00a7', SetupProtocol({}, []), peripheral=FakePeripheral())
 		self.assertFalse(asyncio.run(mode.run(idle_ms=50, max_ms=1000)))
 
-	def test_run_ends_when_a_connected_phone_goes_quiet(self):
+	def quiet_run(self, connected):
 		peripheral = FakePeripheral()
 		mode = SetupMode('Device 00a7', SetupProtocol({'mac': 'm'}, []), peripheral=peripheral)
 
 		async def go():
-			task = asyncio.ensure_future(mode.run(idle_ms=200, max_ms=5000))
+			task = asyncio.ensure_future(mode.run(idle_ms=200, max_ms=8000, connected_idle_ms=1500))
 			await asyncio.sleep(0.05)
-			peripheral.is_connected = True
+			peripheral.is_connected = connected
 			mode.line('{"op": "hello"}')
 			started = time.ticks_ms()
 			finished = await task
@@ -249,8 +250,34 @@ class SetupModeTests(unittest.TestCase):
 
 		finished, took = asyncio.run(go())
 		self.assertFalse(finished)
-		self.assertLess(took, 2000)
 		self.assertTrue(peripheral.disconnected)
+		return took
+
+	def test_run_ends_after_the_idle_time_once_nobody_is_connected(self):
+		self.assertLess(self.quiet_run(connected=False), 1200)
+
+	def test_a_connected_quiet_phone_holds_it_only_for_the_connected_idle_time(self):
+		took = self.quiet_run(connected=True)
+		self.assertGreaterEqual(took, 1450)
+		self.assertLess(took, 4000)
+
+	def test_timings_match_the_conformance_cases(self):
+		timing = harness.cases()['setup_timing_s']
+		self.assertEqual((SETUP_IDLE_MS, SETUP_CONNECTED_IDLE_MS, SETUP_MAX_MS),
+			(timing['idle'] * 1000, timing['connected_idle'] * 1000, timing['max'] * 1000))
+
+	def test_allowed_hosts_must_be_a_list_not_one_string(self):
+		with self.assertRaises(TypeError):
+			SetupProtocol({}, 'api.example.com')
+
+	def test_device_url_with_a_host_that_hides_another_is_refused(self):
+		protocol = SetupProtocol({}, ['api.example'])
+		for url in ('https://api.example?@evil.com/', 'https://api.example#@evil.com/', 'https://user@api.example/',
+				'https://api.example\\@evil.com/'):
+			with self.subTest(url):
+				answer = json.loads(protocol.handle(json.dumps({'op': 'device_url', 'url': url})))
+				self.assertFalse(answer['ok'])
+				self.assertNotIn('device_url', protocol.staged)
 
 	def test_messages_keep_it_open_past_the_idle_time(self):
 		peripheral = FakePeripheral()

@@ -126,23 +126,41 @@ class SetupStatus {
 class SetupClient {
   SetupClient(this.link,
       {this.timeout = const Duration(seconds: 10), this.keepAlive = const Duration(seconds: 20)}) {
-    _subscription = link.lines.listen(_onLine);
     final every = keepAlive;
-    if (every != null) _keepAlive = Timer.periodic(every, (_) => _stayHeard(every));
+    if (every != null && every >= longestKeepAlive) {
+      throw ArgumentError.value(every, 'keepAlive', 'must be under $longestKeepAlive, or the device ends setup mode');
+    }
+    _subscription = link.lines.listen(_onLine, onDone: _stopKeepAlive);
+    _scheduleKeepAlive();
   }
+
+  static const longestKeepAlive = Duration(seconds: 30);
 
   final SetupLink link;
   final Duration timeout;
   final Duration? keepAlive;
   late final StreamSubscription<String> _subscription;
   Timer? _keepAlive;
-  final _sinceSent = Stopwatch()..start();
-  final _waiting = <Completer<Map<String, Object?>?>>[];
+  bool _stopped = false;
+  final _waiting = <_Waiting>[];
   static final Map<String, Object?> _silence = {};
 
-  void _stayHeard(Duration every) {
-    if (_waiting.isNotEmpty || _sinceSent.elapsed < every) return;
-    unawaited(request('status').then((_) {}, onError: (Object _) {}));
+  void _scheduleKeepAlive() {
+    final every = keepAlive;
+    _keepAlive?.cancel();
+    if (every == null || _stopped) return;
+    _keepAlive = Timer(every, () {
+      if (_waiting.isEmpty) {
+        unawaited(request('status').then((_) {}, onError: (Object _) {}));
+      } else {
+        _scheduleKeepAlive();
+      }
+    });
+  }
+
+  void _stopKeepAlive() {
+    _stopped = true;
+    _keepAlive?.cancel();
   }
 
   void _onLine(String line) {
@@ -153,25 +171,28 @@ class SetupClient {
     } on FormatException {
       reply = null;
     }
-    if (reply == null || _waiting.isEmpty) return;
-    _waiting.removeAt(0).complete(reply);
+    if (reply == null) return;
+    final index = _waiting.indexWhere((w) => w.op == reply!['op']);
+    if (index < 0) return;
+    _waiting.removeAt(index).completer.complete(reply);
   }
 
   Future<Map<String, Object?>> request(String op, [Map<String, Object?> fields = const {}]) async {
-    final completer = Completer<Map<String, Object?>?>();
-    _waiting.add(completer);
-    _sinceSent.reset();
+    final waiting = _Waiting(op);
+    final completer = waiting.completer;
+    _waiting.add(waiting);
+    _scheduleKeepAlive();
     try {
       await link.send(jsonEncode({'op': op, ...fields})).timeout(timeout);
     } on TimeoutException {
-      _waiting.remove(completer);
+      _waiting.remove(waiting);
       throw SetupException(SetupFailure.silent, op, 'the device stopped taking messages');
     } on Exception catch (e) {
-      _waiting.remove(completer);
+      _waiting.remove(waiting);
       throw SetupException(SetupFailure.closed, op, 'the link failed: $e');
     }
     final reply = await completer.future.timeout(timeout, onTimeout: () {
-      _waiting.remove(completer);
+      _waiting.remove(waiting);
       return _silence;
     });
     if (reply == null) throw SetupException(SetupFailure.closed, op, 'the link was closed');
@@ -210,9 +231,9 @@ class SetupClient {
   Future<void> cancel() => ask('cancel', const {}, (_) {});
 
   Future<void> close() async {
-    _keepAlive?.cancel();
+    _stopKeepAlive();
     for (final waiting in _waiting) {
-      if (!waiting.isCompleted) waiting.complete(null);
+      if (!waiting.completer.isCompleted) waiting.completer.complete(null);
     }
     _waiting.clear();
     try {
@@ -221,4 +242,11 @@ class SetupClient {
       unawaited(_subscription.cancel());
     }
   }
+}
+
+class _Waiting {
+  _Waiting(this.op);
+
+  final String op;
+  final completer = Completer<Map<String, Object?>?>();
 }

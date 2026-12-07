@@ -3,8 +3,10 @@ import json
 import time
 
 SETUP_IDLE_MS = 60 * 1000
+SETUP_CONNECTED_IDLE_MS = 3 * 60 * 1000
 SETUP_MAX_MS = 10 * 60 * 1000
-CONNECTED_CHECK_MS = 1000
+IDLE_CHECK_MS = 1000
+URL_HOST_REFUSED = ('?', '#', '@', '\\')
 NETWORKS_SHOWN = 12
 OPEN_SECURITY = 0
 NOT_A_HOME_NETWORK = ('DIRECT-', '[')
@@ -43,6 +45,8 @@ class SetupProtocol:
 	def __init__(self, info, allowed_hosts, wifi_state=None, on_change=None, on_done=None, last_report=None,
 			networks=None, connect=None, online=None, check_in=None):
 		self.info = info
+		if isinstance(allowed_hosts, str):
+			raise TypeError('allowed_hosts is a list of hosts, not one string')
 		self.allowed_hosts = [h.lower() for h in allowed_hosts]
 		self.wifi_state = wifi_state or (lambda: {'wifi': 'no credentials', 'ip': None})
 		self.on_change = on_change
@@ -116,6 +120,8 @@ class SetupProtocol:
 			raise ValueError('this device takes no API address')
 		if host not in self.allowed_hosts:
 			raise ValueError('url must be on ' + ', '.join(self.allowed_hosts) + ', not ' + host)
+		if any(c in url.split('/', 3)[2] for c in URL_HOST_REFUSED):
+			raise ValueError('url host must not hold ?, #, @ or \\')
 		if not url.endswith('/'):
 			url += '/'
 		self.staged['device_url'] = url
@@ -165,7 +171,7 @@ class SetupMode:
 		self._finished = None
 		self._heard = 0
 
-	async def run(self, idle_ms=SETUP_IDLE_MS, max_ms=SETUP_MAX_MS):
+	async def run(self, idle_ms=SETUP_IDLE_MS, max_ms=SETUP_MAX_MS, connected_idle_ms=SETUP_CONNECTED_IDLE_MS):
 		self._finished = asyncio.Event()
 		previous_done = self.protocol.on_done
 
@@ -188,11 +194,12 @@ class SetupMode:
 			while True:
 				now = time.ticks_ms()
 				idle = time.ticks_diff(now, self._heard)
+				limit = max(idle_ms, connected_idle_ms) if self.peripheral.is_connected else idle_ms
 				left = max_ms - time.ticks_diff(now, started)
-				if idle >= idle_ms or left <= 0:
+				if idle >= limit or left <= 0:
 					break
 				try:
-					await asyncio.wait_for_ms(self._finished.wait(), min(idle_ms - idle, left, CONNECTED_CHECK_MS))
+					await asyncio.wait_for_ms(self._finished.wait(), min(limit - idle, left, IDLE_CHECK_MS))
 					finished = True
 					break
 				except asyncio.TimeoutError:

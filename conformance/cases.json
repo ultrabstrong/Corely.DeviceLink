@@ -162,6 +162,12 @@
     "X-Example-Firmware"
   ],
   "signed_window_s": 300,
+  "setup_timing_s": {
+    "idle": 60,
+    "connected_idle": 180,
+    "max": 600,
+    "keep_alive": 20
+  },
   "versions": {
     "numbers": [
       [
@@ -432,6 +438,14 @@
       {
         "url": "https://api.example@evil/x/",
         "error": "url must be on api.example, localhost:8443, not api.example@evil"
+      },
+      {
+        "url": "https://api.example?@evil/x/",
+        "error": "url host must not hold ?, #, @ or \\"
+      },
+      {
+        "url": "https://api.example#@evil/x/",
+        "error": "url host must not hold ?, #, @ or \\"
       },
       {
         "url": "http://api.example/x/",

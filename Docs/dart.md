@@ -15,7 +15,7 @@ dependencies:
 |------|-------|
 | `SetupLink` | what the app's Bluetooth layer implements: send a line, the lines that come back, close |
 | `LineAssembler` | joins Bluetooth writes into lines |
-| `SetupClient` | the frozen messages (`hello`, `networks`, `wifi`, `deviceUrl`, `connect`, `status`, `checkIn`, `done`, `cancel`), `request` and `ask` for a product's own; while its link is open and quiet it asks `status` every `keepAlive` (20 seconds, `null` for never), so a person reading or typing never lets the device's setup mode lapse |
+| `SetupClient` | the frozen messages (`hello`, `networks`, `wifi`, `deviceUrl`, `connect`, `status`, `checkIn`, `done`, `cancel`), `request` and `ask` for a product's own; while its link is open and quiet it asks `status` `keepAlive` after its last message (20 seconds, under 30, `null` for never) and stops when the link ends, so a person reading or typing never lets the device's setup mode lapse; each answer goes to the waiting request with the same `op`, so a late answer never answers another |
 | `SetupException`, `SetupFailure` | why a message failed: unreachable, refused, silent, closed, bad reply |
 | `Hello`, `WifiNetwork`, `OnlineStep`, `SetupStatus` | the frozen answers |
 | `versionNumber`, `compareVersions`, `isBelow`, `Versions` | version numbers and the versions endpoint |

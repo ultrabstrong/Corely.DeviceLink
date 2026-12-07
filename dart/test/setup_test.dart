@@ -103,13 +103,43 @@ void main() {
 
     test('a link in use sends no extra status', () async {
       final device = RecordedDevice(answers);
-      final client = SetupClient(device, keepAlive: const Duration(milliseconds: 60));
+      final client = SetupClient(device, keepAlive: const Duration(milliseconds: 500));
       for (var i = 0; i < 6; i++) {
         await client.hello();
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       await client.close();
       expect(device.sent.map((m) => m['op']), everyElement('hello'));
+    });
+
+    test('a late answer to an earlier request never answers the next one', () async {
+      final device = RecordedDevice(answers, silent: true);
+      final client = SetupClient(device, timeout: const Duration(seconds: 1), keepAlive: null);
+      final wifi = client.request('wifi', {'ssid': 's', 'password': 'p'});
+      await Future<void>.delayed(Duration.zero);
+      device.say('{"op": "status", "ok": true}');
+      device.say('{"op": "wifi", "ok": false, "error": "no"}');
+      await expectLater(wifi, throwsA(isA<SetupException>().having((e) => e.failure, 'f', SetupFailure.refused)));
+    });
+
+    test('the keep alive stops when the device ends the link', () async {
+      final device = RecordedDevice(answers);
+      SetupClient(device, keepAlive: const Duration(milliseconds: 30));
+      await device.end();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(device.sent, isEmpty);
+    });
+
+    test('a keep alive the device would not hear in time is refused', () {
+      expect(() => SetupClient(RecordedDevice(answers), keepAlive: const Duration(seconds: 30)), throwsArgumentError);
+    });
+
+    test('the keep alive matches the conformance timing', () {
+      final timing = recorded['setup_timing_s'] as Map<String, Object?>;
+      final client = SetupClient(RecordedDevice(answers));
+      expect(client.keepAlive, Duration(seconds: timing['keep_alive'] as int));
+      expect(SetupClient.longestKeepAlive * 2, Duration(seconds: timing['idle'] as int));
+      unawaited(client.close());
     });
 
     test('no keep alive when it is turned off', () async {
