@@ -32,6 +32,8 @@ Setup mode ends at:
 - 3 minutes with no message while a phone stays connected: long enough to switch apps for a password, short enough that a connection the device never saw close cannot hold it open for long;
 - 10 minutes in all.
 
+From then until the device has dropped the phone, about half a second, every message answers `setup mode is ending` (`ending_error`), so nothing can be staged or unlocked while it closes.
+
 An app with its link open says something, `status` will do, every 20 seconds while it runs. The numbers are `setup_timing_s` in the conformance cases. Nothing is committed until it works: `wifi` and `device_url` are saved only once the device has reported with them.
 
 ## Nearby passes

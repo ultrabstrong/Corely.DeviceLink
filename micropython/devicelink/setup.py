@@ -12,6 +12,7 @@ NEARBY_PASS_LONGEST_S = 600
 LOCKED_OPS = ("hello", "nearby", "done", "cancel")
 LOCKED_ERROR = "needs a nearby pass"
 KEPT_FROM_PASS_ERROR = "this needs the button held on the device"
+ENDING_ERROR = "setup mode is ending"
 
 SETUP_IDLE_MS = 60 * 1000
 SETUP_CONNECTED_IDLE_MS = 3 * 60 * 1000
@@ -94,6 +95,7 @@ class SetupProtocol:
 		self.locked = False
 		self.challenge = None
 		self.passed = False
+		self.ending = False
 		self.kept_from_pass = tuple(kept_from_pass)
 		if isinstance(allowed_hosts, str):
 			raise TypeError("allowed_hosts is a list of hosts, not one string")
@@ -134,6 +136,8 @@ class SetupProtocol:
 		except ValueError:
 			return reply(None, error="not a JSON object")
 		op = message.get("op")
+		if self.ending:
+			return reply(op, error=ENDING_ERROR)
 		handler = getattr(self, "_op_" + str(op), None)
 		if handler is None:
 			return reply(op, error="unknown op")
@@ -259,6 +263,7 @@ class SetupMode:
 		self.protocol.locked = locked
 		self.protocol.challenge = None
 		self.protocol.passed = False
+		self.protocol.ending = False
 		previous_done = self.protocol.on_done
 
 		def done():
@@ -292,18 +297,26 @@ class SetupMode:
 				except asyncio.TimeoutError:
 					pass
 		finally:
-			self._locked_run = False
-			self.protocol.on_done = previous_done
-			self.protocol.locked = False
-			self.protocol.challenge = None
-			self.protocol.passed = False
-			await asyncio.sleep_ms(300)
-			self.peripheral.disconnect()
-			await asyncio.sleep_ms(200)
-			task.cancel()
-			for action in (self.advertising_action, self.connected_action):
-				if action:
-					action.off()
+			self.protocol.ending = True
+			dropped = False
+			try:
+				await asyncio.sleep_ms(300)
+				self.peripheral.disconnect()
+				dropped = True
+				await asyncio.sleep_ms(200)
+			finally:
+				if not dropped:
+					self.peripheral.disconnect()
+				task.cancel()
+				self._locked_run = False
+				self.protocol.on_done = previous_done
+				self.protocol.locked = False
+				self.protocol.challenge = None
+				self.protocol.passed = False
+				self.protocol.ending = False
+				for action in (self.advertising_action, self.connected_action):
+					if action:
+						action.off()
 		return finished
 
 	def connection_ended(self):

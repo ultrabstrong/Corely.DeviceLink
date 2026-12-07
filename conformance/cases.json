@@ -184,7 +184,8 @@
     ],
     "locked_ops_allowed": ["hello", "nearby", "done", "cancel"],
     "locked_error": "needs a nearby pass",
-    "kept_from_pass_error": "this needs the button held on the device"
+    "kept_from_pass_error": "this needs the button held on the device",
+    "ending_error": "setup mode is ending"
   },
   "setup_timing_s": {
     "idle": 60,

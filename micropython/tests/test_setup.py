@@ -370,6 +370,54 @@ class SetupModeTests(unittest.TestCase):
 		self.assertEqual(asyncio.run(go()), (True, False, None, {}))
 		self.assertFalse(protocol.passed)
 
+	def test_run_refuses_every_message_until_the_phone_is_dropped_then_resets(self):
+		protocol = SetupProtocol({"mac": "m"}, [], kept_from_pass=("wifi",))
+		peripheral = FakePeripheral()
+		mode = SetupMode("Device 00a7", protocol, peripheral=peripheral)
+		seen = {}
+
+		async def go():
+			task = asyncio.ensure_future(mode.run(idle_ms=5000, locked=True))
+			await asyncio.sleep(0.05)
+			protocol.locked = False
+			protocol.passed = True
+			mode.line('{"op": "done"}')
+			await asyncio.sleep(0.1)
+			seen["dropped"] = peripheral.disconnected
+			seen["wifi"] = json.loads(protocol.handle('{"op": "wifi", "ssid": "x", "password": ""}'))
+			seen["hello"] = json.loads(protocol.handle('{"op": "hello"}'))
+			await task
+
+		asyncio.run(go())
+		cases = harness.cases()["nearby_pass"]
+		self.assertFalse(seen["dropped"])
+		self.assertEqual(seen["wifi"]["error"], cases["ending_error"])
+		self.assertEqual(seen["hello"]["error"], cases["ending_error"])
+		self.assertEqual(protocol.staged, {})
+		self.assertTrue(peripheral.disconnected)
+		self.assertEqual((protocol.ending, protocol.locked, protocol.passed), (False, False, False))
+
+	def test_run_drops_the_phone_and_resets_when_cancelled_while_ending(self):
+		protocol = SetupProtocol({"mac": "m"}, [])
+		peripheral = FakePeripheral()
+		mode = SetupMode("Device 00a7", protocol, peripheral=peripheral)
+
+		async def go():
+			task = asyncio.ensure_future(mode.run(idle_ms=5000, locked=True))
+			await asyncio.sleep(0.05)
+			mode.line('{"op": "done"}')
+			await asyncio.sleep(0.1)
+			task.cancel()
+			try:
+				await task
+			except asyncio.CancelledError:
+				pass
+
+		asyncio.run(go())
+		self.assertTrue(peripheral.disconnected)
+		self.assertEqual((protocol.ending, protocol.locked), (False, False))
+		self.assertIsNone(protocol.on_done)
+
 	def test_connection_ended_leaves_a_button_run_alone(self):
 		protocol = SetupProtocol({"mac": "m"}, [])
 		mode = SetupMode("Device 00a7", protocol, peripheral=FakePeripheral())
