@@ -20,6 +20,8 @@ SETUP_MAX_MS = 10 * 60 * 1000
 IDLE_CHECK_MS = 1000
 RX_MAX_BYTES = 512
 LINE_PAUSE_MS = 1000
+LOCKED_CONNECTION_MS = 30 * 1000
+LINK_VERSION = 2
 URL_HOST_REFUSED = ("?", "#", "@", "\\")
 NETWORKS_SHOWN = 12
 OPEN_SECURITY = 0
@@ -78,12 +80,32 @@ def check_nearby_pass(given, public_key, mac, challenge, now, longest_s=NEARBY_P
 		raise ValueError("the pass is not signed by the owner")
 
 
-def reply(op, error=None, **fields):
+CODES = {
+	LOCKED_ERROR: "locked",
+	KEPT_FROM_PASS_ERROR: "button_only",
+	ENDING_ERROR: "ending",
+	"unknown op": "unknown_op",
+	"not a JSON object": "bad_message",
+}
+
+
+def reply(op, error=None, id=None, **fields):
 	answer = {"op": op, "ok": error is None}
+	if id is not None:
+		answer["id"] = id
 	if error is not None:
 		answer["error"] = error
+		if id is not None:
+			answer["code"] = CODES.get(error, "refused")
 	answer.update(fields)
 	return json.dumps(answer) + "\n"
+
+
+def request_id(message):
+	given = message.get("id")
+	if isinstance(given, int) and not isinstance(given, bool):
+		return given
+	return None
 
 
 class SetupProtocol:
@@ -112,6 +134,10 @@ class SetupProtocol:
 		self.check_in = check_in
 		self.staged = {}
 		self.cancelled = False
+		self._last = None
+
+	def new_connection(self):
+		self._last = None
 
 	def is_paired(self):
 		return False
@@ -138,24 +164,36 @@ class SetupProtocol:
 		except ValueError:
 			return reply(None, error="not a JSON object")
 		op = message.get("op")
+		id = request_id(message)
+		last = self._last
+		if id is not None and last is not None and last[0] == id and last[1] == op:
+			return last[2]
+		answer = self._answer(op, id, message)
+		if id is not None:
+			self._last = (id, op, answer)
+		return answer
+
+	def _answer(self, op, id, message):
 		if self.ending:
-			return reply(op, error=ENDING_ERROR)
+			return reply(op, error=ENDING_ERROR, id=id)
 		handler = getattr(self, "_op_" + str(op), None)
 		if handler is None:
-			return reply(op, error="unknown op")
+			return reply(op, error="unknown op", id=id)
 		if self.locked and op not in LOCKED_OPS:
-			return reply(op, error=LOCKED_ERROR)
+			return reply(op, error=LOCKED_ERROR, id=id)
 		if self.passed and op in self.kept_from_pass:
-			return reply(op, error=KEPT_FROM_PASS_ERROR)
+			return reply(op, error=KEPT_FROM_PASS_ERROR, id=id)
 		try:
-			return reply(op, **(handler(message) or {}))
+			return reply(op, id=id, **(handler(message) or {}))
 		except ValueError as e:
-			return reply(op, error=str(e))
+			return reply(op, error=str(e), id=id)
 
 	def _op_hello(self, message):
 		answer = dict(self.info)
 		answer["paired"] = bool(self.is_paired())
 		answer["settings_id"] = self.settings_id()
+		if request_id(message) is not None:
+			answer["link"] = LINK_VERSION
 		if self.locked:
 			self.challenge = binascii.hexlify(self.random(CHALLENGE_BYTES)).decode()
 			answer["challenge"] = self.challenge
@@ -234,11 +272,14 @@ class SetupProtocol:
 
 
 class _ConnectionWatch:
-	def __init__(self, action, ended):
+	def __init__(self, action, ended, started=None):
 		self.action = action
 		self.ended = ended
+		self.started = started
 
 	def on(self):
+		if self.started:
+			self.started()
 		if self.action:
 			self.action.on()
 
@@ -249,8 +290,12 @@ class _ConnectionWatch:
 
 
 class SetupMode:
-	def __init__(self, name, protocol, advertising_action=None, connected_action=None, peripheral=None):
+	def __init__(self, name, protocol, advertising_action=None, connected_action=None, peripheral=None,
+			on_stuck=None, locked_connection_ms=LOCKED_CONNECTION_MS):
 		self.name = name
+		self.on_stuck = on_stuck
+		self.locked_connection_ms = locked_connection_ms
+		self._connected_at = None
 		self.protocol = protocol
 		self.advertising_action = advertising_action
 		self.connected_action = connected_action
@@ -279,8 +324,8 @@ class SetupMode:
 			from corely.ble_peripheral import BleUartPeripheral
 			self.peripheral = BleUartPeripheral(
 				self.name, on_line=self.line, rx_size=RX_MAX_BYTES, line_pause_ms=LINE_PAUSE_MS,
-				advertising_action=self.advertising_action,
-				connected_action=_ConnectionWatch(self.connected_action, self.connection_ended))
+				advertising_action=self.advertising_action, on_stuck=self.on_stuck,
+				connected_action=_ConnectionWatch(self.connected_action, self.connection_ended, self.connection_started))
 		task = asyncio.create_task(self.peripheral.run())
 		started = self._heard = time.ticks_ms()
 		finished = False
@@ -292,6 +337,7 @@ class SetupMode:
 				left = max_ms - time.ticks_diff(now, started)
 				if idle >= limit or left <= 0:
 					break
+				self._drop_a_locked_connection(now)
 				try:
 					await asyncio.wait_for_ms(self._finished.wait(), min(limit - idle, left, IDLE_CHECK_MS))
 					finished = True
@@ -321,7 +367,21 @@ class SetupMode:
 						action.off()
 		return finished
 
+	def connection_started(self):
+		self._connected_at = time.ticks_ms()
+		self.protocol.new_connection()
+
+	def _drop_a_locked_connection(self, now):
+		started = self._connected_at
+		if started is None or not self._locked_run or not self.protocol.locked or not self.peripheral.is_connected:
+			return
+		if time.ticks_diff(now, started) >= self.locked_connection_ms:
+			self._connected_at = None
+			self.peripheral.disconnect()
+
 	def connection_ended(self):
+		self._connected_at = None
+		self.protocol.new_connection()
 		if self._locked_run:
 			self.protocol.locked = True
 			self.protocol.challenge = None

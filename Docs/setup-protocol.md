@@ -1,11 +1,23 @@
 # The Setup Protocol
 
-What an app and a device say over Bluetooth while the device is in setup mode. The device advertises with the Nordic UART service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`); the app writes to RX and listens on TX. Each message is one JSON object on one line ending in a newline; a phone may split it across writes and the device reassembles it. One write carries at most 512 bytes (`RX_MAX_BYTES`), and a line waits up to a second (`LINE_PAUSE_MS`) for its next write. An answer to a message too garbled to read has no `op`, and the app takes it as the answer to its oldest waiting message. The device answers every message with one line:
+What an app and a device say over Bluetooth while the device is in setup mode. The device advertises with the Nordic UART service (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`); the app writes to RX and subscribes to TX, which sends indications: the phone confirms each piece before the next leaves, so a long answer never overruns the board's Bluetooth stack. Each message is one JSON object on one line ending in a newline; a phone may split it across writes and the device reassembles it. One write carries at most 512 bytes (`RX_MAX_BYTES`), and a line waits up to a second (`LINE_PAUSE_MS`) for its next write. An answer to a message too garbled to read has no `op`, and the app takes it as the answer to its oldest waiting message. The device answers every message with one line:
 
 ```json
 {"op": "<the op>", "ok": true, ...}
 {"op": "<the op>", "ok": false, "error": "what was wrong"}
 ```
+
+## Request ids
+
+An app may number its messages: `"id"`, a whole number from 1 to 255 that it counts up and wraps. The device puts the same `id` in the answer, and the app matches answers by it, so an answer that arrives late is never taken for the answer to a later message. With an `id`:
+
+- `hello` adds `"link": 2`, the version of this protocol the device speaks. A device that answers without `link` speaks version 1 and matches nothing by id.
+- A refusal adds `code`, one of `locked`, `button_only`, `ending`, `unknown_op`, `bad_message` or `refused` (any other error). The app decides what to say from the code; `error` is for the log.
+- The same `id` and `op` again on the same connection gets the same answer, without doing the work a second time. An app that lost an answer to a dropped write sends the message again unchanged.
+
+Messages without an `id` are answered exactly as before (`request_ids` in the conformance cases).
+
+An app tells three kinds of failure apart and treats them differently. A **lost link** (the connection drops, or a write fails) fails every waiting message at once; the app connects again and starts over with `hello`. A **silent device** (no answer in time) is the same, after the timeout. A **refusal** (`ok: false`) is the device's answer and is never retried as it stands. Only a refusal ever says the device said no.
 
 ## Frozen messages
 
@@ -33,6 +45,8 @@ Setup mode ends at:
 - 10 minutes in all.
 
 From then until the device has dropped the phone, about half a second, every message answers `setup mode is ending` (`ending_error`), so nothing can be staged or unlocked while it closes.
+
+A locked connection that has not shown a pass within 30 seconds (`locked_connection_s`) is dropped, so a phone that only looks cannot keep the owner out.
 
 An app with its link open says something, `status` will do, every 20 seconds while it runs. The numbers are `setup_timing_s` in the conformance cases. Nothing is committed until it works: `wifi` and `device_url` are saved only once the device has reported with them.
 

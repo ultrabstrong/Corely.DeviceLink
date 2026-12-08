@@ -478,5 +478,69 @@
       }
     ],
     "none_allowed_error": "this device takes no API address"
+  },
+  "request_ids": {
+    "link": 2,
+    "hello": {
+      "request": {
+        "op": "hello",
+        "id": 1
+      },
+      "answer_has": {
+        "op": "hello",
+        "ok": true,
+        "id": 1,
+        "link": 2
+      }
+    },
+    "refused": {
+      "request": {
+        "op": "wifi",
+        "id": 7,
+        "ssid": ""
+      },
+      "answer": {
+        "op": "wifi",
+        "ok": false,
+        "id": 7,
+        "error": "ssid must be 1 to 32 characters",
+        "code": "refused"
+      }
+    },
+    "locked": {
+      "request": {
+        "op": "status",
+        "id": 3
+      },
+      "answer": {
+        "op": "status",
+        "ok": false,
+        "id": 3,
+        "error": "needs a nearby pass",
+        "code": "locked"
+      }
+    },
+    "unknown_op": {
+      "request": {
+        "op": "fly",
+        "id": 4
+      },
+      "answer": {
+        "op": "fly",
+        "ok": false,
+        "id": 4,
+        "error": "unknown op",
+        "code": "unknown_op"
+      }
+    },
+    "codes": [
+      "locked",
+      "button_only",
+      "ending",
+      "unknown_op",
+      "bad_message",
+      "refused"
+    ],
+    "locked_connection_s": 30
   }
 }

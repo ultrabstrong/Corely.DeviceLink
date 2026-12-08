@@ -27,7 +27,8 @@ class RecordedDevice implements SetupLink {
     sent.add(message);
     if (silent) return;
     final op = message['op'] as String;
-    final answer = answers[op] ?? {'op': op, 'ok': false, 'error': 'unknown op'};
+    final recorded = answers[op] ?? {'op': op, 'ok': false, 'error': 'unknown op'};
+    final answer = {...recorded, if (message['id'] != null) 'id': message['id']};
     scheduleMicrotask(() => _lines.add(jsonEncode(answer)));
   }
 

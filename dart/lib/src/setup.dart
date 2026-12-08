@@ -31,10 +31,11 @@ class LineAssembler {
 enum SetupFailure { unreachable, refused, silent, closed, badReply }
 
 class SetupException implements Exception {
-  const SetupException(this.failure, this.op, this.message);
+  const SetupException(this.failure, this.op, this.message, {this.code});
   final SetupFailure failure;
   final String op;
   final String message;
+  final String? code;
   @override
   String toString() => '$op: $message';
 }
@@ -49,6 +50,7 @@ class Hello {
     required this.paired,
     this.settingsId,
     this.challenge,
+    this.link = 1,
   });
 
   final String mac;
@@ -59,19 +61,21 @@ class Hello {
   final bool paired;
   final String? settingsId;
   final String? challenge;
+  final int link;
 
   bool get needsNearbyPass => challenge != null;
 
   static Hello fromJson(Map<String, Object?> json) => Hello(
-        mac: json['mac'] as String,
-        publicKey: json['public_key'] as String,
-        algorithm: json['algorithm'] as String,
-        fw: json['fw'] as String,
-        board: json['board'] as String,
-        paired: json['paired'] == true,
-        settingsId: json['settings_id'] as String?,
-        challenge: json['challenge'] as String?,
-      );
+    mac: json['mac'] as String,
+    publicKey: json['public_key'] as String,
+    algorithm: json['algorithm'] as String,
+    fw: json['fw'] as String,
+    board: json['board'] as String,
+    paired: json['paired'] == true,
+    settingsId: json['settings_id'] as String?,
+    challenge: json['challenge'] as String?,
+    link: (json['link'] as int?) ?? 1,
+  );
 }
 
 class WifiNetwork {
@@ -81,10 +85,10 @@ class WifiNetwork {
   final bool open;
 
   static List<WifiNetwork> listFromJson(Object? json) => [
-        for (final n in (json as List?) ?? const [])
-          if (n is Map && n['ssid'] is String && n['rssi'] is int)
-            WifiNetwork(n['ssid'] as String, n['rssi'] as int, open: n['open'] == true),
-      ];
+    for (final n in (json as List?) ?? const [])
+      if (n is Map && n['ssid'] is String && n['rssi'] is int)
+        WifiNetwork(n['ssid'] as String, n['rssi'] as int, open: n['open'] == true),
+  ];
 }
 
 class OnlineStep {
@@ -97,15 +101,20 @@ class OnlineStep {
 
   bool get failed => step == 'failed';
 
-  static OnlineStep? fromJson(Object? json) =>
-      json is Map && json['step'] is String
-          ? OnlineStep(json['step'] as String, reason: json['reason'] as String?, error: json['error'] as String?)
-          : null;
+  static OnlineStep? fromJson(Object? json) => json is Map && json['step'] is String
+      ? OnlineStep(json['step'] as String, reason: json['reason'] as String?, error: json['error'] as String?)
+      : null;
 }
 
 class SetupStatus {
-  const SetupStatus(
-      {required this.wifi, this.ip, required this.paired, this.settingsId, this.lastReportStatus, this.online});
+  const SetupStatus({
+    required this.wifi,
+    this.ip,
+    required this.paired,
+    this.settingsId,
+    this.lastReportStatus,
+    this.online,
+  });
   final String wifi;
   final String? ip;
   final bool paired;
@@ -129,13 +138,17 @@ class SetupStatus {
 }
 
 class SetupClient {
-  SetupClient(this.link,
-      {this.timeout = const Duration(seconds: 10), this.keepAlive = const Duration(seconds: 20)}) {
+  SetupClient(
+    this.link, {
+    this.timeout = const Duration(seconds: 10),
+    this.keepAlive = const Duration(seconds: 20),
+    this.requestIds = true,
+  }) {
     final every = keepAlive;
     if (every != null && every >= longestKeepAlive) {
       throw ArgumentError.value(every, 'keepAlive', 'must be under $longestKeepAlive, or the device ends setup mode');
     }
-    _subscription = link.lines.listen(_onLine, onDone: _stopKeepAlive);
+    _subscription = link.lines.listen(_onLine, onDone: _linkEnded);
     _scheduleKeepAlive();
   }
 
@@ -144,6 +157,8 @@ class SetupClient {
   final SetupLink link;
   final Duration timeout;
   final Duration? keepAlive;
+  final bool requestIds;
+  int _lastId = 0;
   late final StreamSubscription<String> _subscription;
   Timer? _keepAlive;
   bool _stopped = false;
@@ -168,6 +183,28 @@ class SetupClient {
     _keepAlive?.cancel();
   }
 
+  bool get isOpen => !_stopped;
+
+  void _linkEnded() {
+    _stopKeepAlive();
+    _failWaiting();
+  }
+
+  void _failWaiting() {
+    for (final waiting in _waiting) {
+      if (!waiting.completer.isCompleted) waiting.completer.complete(null);
+    }
+    _waiting.clear();
+  }
+
+  int? _nextId() {
+    if (!requestIds) return null;
+    _lastId = _lastId >= maxRequestId ? 1 : _lastId + 1;
+    return _lastId;
+  }
+
+  static const maxRequestId = 255;
+
   void _onLine(String line) {
     Map<String, Object?>? reply;
     try {
@@ -178,7 +215,10 @@ class SetupClient {
     }
     if (reply == null) return;
     final op = reply['op'];
-    final index = op == null && reply['ok'] == false && _waiting.isNotEmpty
+    final id = reply['id'];
+    final index = id is int
+        ? _waiting.indexWhere((w) => w.id == id)
+        : op == null && reply['ok'] == false && _waiting.isNotEmpty
         ? 0
         : _waiting.indexWhere((w) => w.op == op);
     if (index < 0) return;
@@ -186,12 +226,14 @@ class SetupClient {
   }
 
   Future<Map<String, Object?>> request(String op, [Map<String, Object?> fields = const {}]) async {
-    final waiting = _Waiting(op);
+    if (_stopped) throw SetupException(SetupFailure.closed, op, 'the link was closed');
+    final id = _nextId();
+    final waiting = _Waiting(op, id);
     final completer = waiting.completer;
     _waiting.add(waiting);
     _scheduleKeepAlive();
     try {
-      await link.send(jsonEncode({'op': op, ...fields})).timeout(timeout);
+      await link.send(jsonEncode({'op': op, 'id': ?id, ...fields})).timeout(timeout);
     } on TimeoutException {
       _waiting.remove(waiting);
       throw SetupException(SetupFailure.silent, op, 'the device stopped taking messages');
@@ -199,14 +241,22 @@ class SetupClient {
       _waiting.remove(waiting);
       throw SetupException(SetupFailure.closed, op, 'the link failed: $e');
     }
-    final reply = await completer.future.timeout(timeout, onTimeout: () {
-      _waiting.remove(waiting);
-      return _silence;
-    });
+    final reply = await completer.future.timeout(
+      timeout,
+      onTimeout: () {
+        _waiting.remove(waiting);
+        return _silence;
+      },
+    );
     if (reply == null) throw SetupException(SetupFailure.closed, op, 'the link was closed');
     if (identical(reply, _silence)) throw SetupException(SetupFailure.silent, op, 'the device did not answer');
     if (reply['ok'] != true) {
-      throw SetupException(SetupFailure.refused, op, (reply['error'] as String?) ?? 'refused');
+      throw SetupException(
+        SetupFailure.refused,
+        op,
+        (reply['error'] as String?) ?? 'refused',
+        code: reply['code'] as String?,
+      );
     }
     return reply;
   }
@@ -242,10 +292,7 @@ class SetupClient {
 
   Future<void> close() async {
     _stopKeepAlive();
-    for (final waiting in _waiting) {
-      if (!waiting.completer.isCompleted) waiting.completer.complete(null);
-    }
-    _waiting.clear();
+    _failWaiting();
     try {
       await link.close().timeout(const Duration(seconds: 5));
     } finally {
@@ -255,9 +302,10 @@ class SetupClient {
 }
 
 class _Waiting {
-  _Waiting(this.op);
+  _Waiting(this.op, this.id);
 
   final String op;
+  final int? id;
   final completer = Completer<Map<String, Object?>?>();
 }
 
@@ -270,11 +318,11 @@ class NearbyPass {
   final String signature;
 
   static NearbyPass fromJson(Map<String, Object?> json) => NearbyPass(
-        mac: json['mac'] as String,
-        challenge: json['challenge'] as String,
-        expires: json['expires'] as int,
-        signature: json['signature'] as String,
-      );
+    mac: json['mac'] as String,
+    challenge: json['challenge'] as String,
+    expires: json['expires'] as int,
+    signature: json['signature'] as String,
+  );
 
   Map<String, Object?> toJson() => {'mac': mac, 'challenge': challenge, 'expires': expires, 'signature': signature};
 }

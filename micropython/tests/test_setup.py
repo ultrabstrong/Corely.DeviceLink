@@ -7,7 +7,7 @@ import unittest
 import harness
 
 from devicelink.setup import (LINE_PAUSE_MS, NEARBY_PASS_LONGEST_S, RX_MAX_BYTES, SETUP_CONNECTED_IDLE_MS, SETUP_IDLE_MS, SETUP_MAX_MS, SetupMode,
-	SetupProtocol, check_nearby_pass, nearby_message, reply, strongest_networks)
+	SetupProtocol, check_nearby_pass, nearby_message, reply, request_id, strongest_networks)
 
 
 def answer_for(case):
@@ -71,6 +71,41 @@ class SetupProtocolTests(unittest.TestCase):
 	def test_handle_refuses_bad_wifi_in_the_recorded_shape(self):
 		self.assertEqual(self.send({"op": "wifi", "ssid": ""}), self.cases["refused"])
 		self.assertFalse(self.send({"op": "wifi", "ssid": "x", "password": "p" * 64})["ok"])
+
+	def test_a_request_with_an_id_gets_it_back_with_the_link_version(self):
+		case = self.cases["request_ids"]
+		answer = self.send(case["hello"]["request"])
+		for key, value in case["hello"]["answer_has"].items():
+			self.assertEqual(answer[key], value)
+		self.assertNotIn("link", self.send({"op": "hello"}))
+
+	def test_a_refusal_with_an_id_carries_its_code_in_the_recorded_shape(self):
+		case = self.cases["request_ids"]
+		self.assertEqual(self.send(case["refused"]["request"]), case["refused"]["answer"])
+		self.assertEqual(self.send(case["unknown_op"]["request"]), case["unknown_op"]["answer"])
+		self.protocol.locked = True
+		self.assertEqual(self.send(case["locked"]["request"]), case["locked"]["answer"])
+
+	def test_a_repeated_request_gets_the_same_answer_without_running_again(self):
+		first = self.send({"op": "wifi", "id": 9, "ssid": "home", "password": "a"})
+		again = self.send({"op": "wifi", "id": 9, "ssid": "home", "password": "a"})
+
+		self.assertEqual(first, again)
+		self.assertEqual(self.changes, ["wifi"])
+
+	def test_new_connection_forgets_the_last_request(self):
+		self.send({"op": "wifi", "id": 9, "ssid": "home", "password": "a"})
+		self.protocol.new_connection()
+		self.send({"op": "wifi", "id": 9, "ssid": "home", "password": "a"})
+
+		self.assertEqual(self.changes, ["wifi", "wifi"])
+
+	def test_the_same_id_for_another_op_is_a_new_request(self):
+		self.send({"op": "wifi", "id": 2, "ssid": "home", "password": "a"})
+		answer = self.send({"op": "device_url", "id": 2, "url": "https://api.example/x"})
+
+		self.assertTrue(answer["ok"])
+		self.assertEqual(self.changes, ["wifi", "device_url"])
 
 	def test_handle_refuses_bad_url_and_adds_a_trailing_slash(self):
 		self.assertFalse(self.send({"op": "device_url", "url": "http://x/"})["ok"])
@@ -180,6 +215,14 @@ class HelperTests(unittest.TestCase):
 	def test_reply_is_one_json_line_with_op_ok_and_error(self):
 		self.assertEqual(reply("x", a=1), '{"op": "x", "ok": true, "a": 1}\n')
 		self.assertEqual(json.loads(reply("x", error="bad")), {"op": "x", "ok": False, "error": "bad"})
+
+
+class RequestIdTests(unittest.TestCase):
+	def test_request_id_takes_whole_numbers_only(self):
+		self.assertEqual(request_id({"id": 5}), 5)
+		self.assertIsNone(request_id({"id": True}))
+		self.assertIsNone(request_id({"id": "5"}))
+		self.assertIsNone(request_id({}))
 
 
 class NearbyPassTests(unittest.TestCase):
@@ -356,6 +399,51 @@ class SetupModeTests(unittest.TestCase):
 		self.assertFalse(protocol.locked)
 		mode.connection_ended()
 		self.assertFalse(protocol.locked)
+
+	def test_connection_started_forgets_the_last_request(self):
+		protocol = SetupProtocol({"mac": "m"}, [])
+		mode = SetupMode("Device 00a7", protocol, peripheral=FakePeripheral())
+		protocol.handle('{"op": "hello", "id": 1}')
+
+		mode.connection_started()
+
+		self.assertIsNone(protocol._last)
+
+	def test_a_locked_connection_without_a_pass_is_dropped_after_its_limit(self):
+		protocol = SetupProtocol({"mac": "m"}, [])
+		peripheral = FakePeripheral()
+		mode = SetupMode("Device 00a7", protocol, peripheral=peripheral, locked_connection_ms=100)
+
+		async def go():
+			task = asyncio.ensure_future(mode.run(idle_ms=5000, locked=True))
+			await asyncio.sleep(0.05)
+			peripheral.is_connected = True
+			mode.connection_started()
+			await asyncio.sleep(1.3)
+			dropped = peripheral.disconnected
+			mode.line('{"op": "done"}')
+			await task
+			return dropped
+
+		self.assertTrue(asyncio.run(go()))
+
+	def test_an_unlocked_connection_is_not_dropped(self):
+		protocol = SetupProtocol({"mac": "m"}, [])
+		peripheral = FakePeripheral()
+		mode = SetupMode("Device 00a7", protocol, peripheral=peripheral, locked_connection_ms=100)
+
+		async def go():
+			task = asyncio.ensure_future(mode.run(idle_ms=5000))
+			await asyncio.sleep(0.05)
+			peripheral.is_connected = True
+			mode.connection_started()
+			await asyncio.sleep(1.3)
+			dropped = peripheral.disconnected
+			mode.line('{"op": "done"}')
+			await task
+			return dropped
+
+		self.assertFalse(asyncio.run(go()))
 
 	def test_connection_ended_locks_a_locked_run_again_and_drops_what_it_held(self):
 		protocol = SetupProtocol({"mac": "m"}, [])
