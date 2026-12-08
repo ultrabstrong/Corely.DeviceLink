@@ -57,6 +57,20 @@ void main() {
       await expectLater(client.hello(), throwsA(isA<SetupException>().having((e) => e.failure, 'f', SetupFailure.silent)));
     });
 
+    test('an error with no op, as for a message cut short, refuses the oldest request instead of timing out', () async {
+      final device = RecordedDevice(answers, silent: true);
+      final client = SetupClient(device, timeout: const Duration(seconds: 5));
+      final hello = client.hello();
+      await Future<void>.delayed(Duration.zero);
+      device.say('{"op": null, "ok": false, "error": "not a JSON object"}');
+      await expectLater(
+        hello,
+        throwsA(isA<SetupException>()
+            .having((e) => e.failure, 'failure', SetupFailure.refused)
+            .having((e) => e.message, 'message', 'not a JSON object')),
+      );
+    });
+
     test('a failed send reports a closed link', () async {
       final client = SetupClient(RecordedDevice(answers, failSend: true));
       await expectLater(client.hello(), throwsA(isA<SetupException>().having((e) => e.failure, 'f', SetupFailure.closed)));

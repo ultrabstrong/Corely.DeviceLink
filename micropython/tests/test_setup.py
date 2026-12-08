@@ -6,7 +6,7 @@ import unittest
 
 import harness
 
-from devicelink.setup import (NEARBY_PASS_LONGEST_S, SETUP_CONNECTED_IDLE_MS, SETUP_IDLE_MS, SETUP_MAX_MS, SetupMode,
+from devicelink.setup import (LINE_PAUSE_MS, NEARBY_PASS_LONGEST_S, RX_MAX_BYTES, SETUP_CONNECTED_IDLE_MS, SETUP_IDLE_MS, SETUP_MAX_MS, SetupMode,
 	SetupProtocol, check_nearby_pass, nearby_message, reply, strongest_networks)
 
 
@@ -209,6 +209,13 @@ class NearbyPassTests(unittest.TestCase):
 		case = self.case
 		self.assertEqual(nearby_message(case["mac"], case["challenge"], case["expires"]), case["message"].encode())
 		self.assertEqual(NEARBY_PASS_LONGEST_S, case["longest_s"])
+
+	def test_a_nearby_message_with_the_longest_pass_fits_one_write(self):
+		given = self.given(expires=2 ** 53 - 1)
+		line = json.dumps({"op": "nearby", "pass": given}) + "\n"
+		self.assertGreater(len(line), 200)
+		self.assertLessEqual(len(line.encode()), RX_MAX_BYTES)
+		self.assertGreaterEqual(LINE_PAUSE_MS, 1000)
 
 	def test_check_nearby_pass_takes_the_conformance_pass_and_ignores_mac_case(self):
 		case = self.case

@@ -177,7 +177,10 @@ class SetupClient {
       reply = null;
     }
     if (reply == null) return;
-    final index = _waiting.indexWhere((w) => w.op == reply!['op']);
+    final op = reply['op'];
+    final index = op == null && reply['ok'] == false && _waiting.isNotEmpty
+        ? 0
+        : _waiting.indexWhere((w) => w.op == op);
     if (index < 0) return;
     _waiting.removeAt(index).completer.complete(reply);
   }
