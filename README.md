@@ -1,5 +1,7 @@
 # Corely.DeviceLink
 
+**Moved to [Corely.Devices](https://github.com/ultrabstrong/Corely.Devices/tree/master/devicelink)**, with its history and tags. This repository is archived and gets no more releases; Corely.DeviceLink.MicroPython 1.3.1 and later come from there.
+
 The device link: how a small device, the API it reports to and the phone app that sets it up talk to each other. Signed device requests, versions in both directions, signed firmware updates that never go backwards, minimum versions that never strand a device, and the Bluetooth setup messages, with one spec and three implementations that pass the same conformance cases.
 
 | Package | For | Install |
